@@ -1,0 +1,12 @@
+{
+  "schema": "MRIBAMBA_ASSET_CATEGORIES_EXAMPLE_V1",
+  "example_only": true,
+  "executable_runtime_manifest": false,
+  "purpose": "Describe external prerequisites; this file is not consumed by a numerical launcher.",
+  "exact_model_and_receiver_packages": null,
+  "pinned_linux_cuda_native_runtime": null,
+  "source_bound_selected_codec_closure": null,
+  "admitted_private_source_and_split_registry": null,
+  "private_run_and_lineage_bindings": null,
+  "publication_permission": "NOT_ESTABLISHED_BY_THIS_EXAMPLE"
+}

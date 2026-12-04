@@ -1,0 +1,10 @@
+# Historical numerical environment observations for the paper codec.
+# Full operation also requires private workers, assets and the pinned native runtime.
+# The standard-library examples require only Python 3.11 or later.
+# Optional component tests were exercised with NumPy 1.26.4 and CPU PyTorch 2.9.1.
+# These lines record historical versions and are not a portable installation lock.
+torch==2.11.0+cu130
+numpy==1.26.4
+compressai==1.2.8
+scipy==1.17.1
+nibabel==5.4.2
