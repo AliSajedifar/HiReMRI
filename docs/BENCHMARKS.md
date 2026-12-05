@@ -85,8 +85,11 @@ HEVC had higher PSNR across the overlapping measured rate range. TCM's four chec
 
 *Figure 4. Panel a uses the main cohort. Panels b–d use the multirate subset and show the original-input reference. Each detail axis has its own Dice range.*
 
+The original-input row below gives the segmentation reference for these same 27 examinations. Each patient's visits are averaged first, then all 24 patients receive equal weight. The 20 codec settings follow.
+
 | Codec | Setting | WT Dice | TC Dice | ET Dice | WT HD95 (mm) | TC HD95 (mm) | ET HD95 (mm) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original input | Reference | 0.9537 | 0.9307 | 0.8628 | 2.83 | 1.98 | 17.05 |
 | HiReMRI | 1.25 | 0.9528 | 0.9300 | 0.8596 | 2.91 | 1.96 | 17.05 |
 | HiReMRI | 1.125 | 0.9529 | 0.9304 | 0.8593 | 2.89 | 1.97 | 17.05 |
 | HiReMRI | **1.0** | 0.9532 | 0.9305 | 0.8599 | 2.89 | 1.97 | 17.09 |
