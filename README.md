@@ -1,27 +1,35 @@
-# HiReMRI
+# HiReMRI | Joint 3D compression for four-contrast brain MRI
 
-**Hierarchical Residual MRI Compression** is a lossy codec for four aligned brain MRI contrasts. One shared 3D base represents the examination. Two residual branches correct the reconstruction on successively finer grids. The manuscript *HiReMRI: A Hierarchical Residual Codec for Four-Contrast Brain MRI* is in preparation.
+HiReMRI is a lossy 3D codec for four aligned MRI contrasts (precontrast T1, contrast-enhanced T1, T2 and T2-FLAIR). The encoder compresses them together, decodes its own base representation and codes the difference from the original volumes. It adds that first correction, measures the remaining error and codes a second correction. A separate receiver reads one examination file and uses shared models to reconstruct all four volumes in their original geometry.
 
-This software release contains the encoder’s array preprocessing, the SIDE4 and SIDE2 residual-transform definitions and their phase mapping, selected CNN/hyperprior and entropy components, and a scalar rANS encoder and decoder. The evaluated paper configuration uses **PC96_ANALYSIS_C at optimizer update 96, original C0 synthesis and LP10 at unity**. [Method and component map](docs/METHOD.md)
+![Four contrasts enter a joint base codec. The encoder subtracts the decoded base, then the first corrected image, from the input. One file carries all three streams to the receiver.](docs/figures/codec.svg)
 
-## Run the scalar codec
+*The quarter- and half-resolution grids hold coded coefficients. Both residual decoders produce corrections at full resolution.*
 
-From the directory containing this README, run the following commands with Python 3.11 or later. They use the standard library and take no MRI input.
+## How did the complete codec compare?
+
+Five codecs encoded the same 189 examinations from 170 patients at one development-selected setting each. The table gives achieved bits per original intensity, full-volume peak signal-to-noise ratio (PSNR), and whole-tumor (WT) Dice for one fixed segmenter scored against the annotations. Rates pool complete files. Quality means weight patients equally.
+
+| Codec | Bits per scalar | PSNR (dB) | WT Dice |
+| --- | ---: | ---: | ---: |
+| HiReMRI | 0.2083 | 40.03 | 0.9393 |
+| 12-bit HEVC | 0.2108 | 43.24 | 0.9392 |
+| JPEG2000 | 0.2036 | 36.01 | 0.4000 |
+| TCM | 0.1546 | 36.54 | 0.3886 |
+| ZFP | 0.1612 | 33.90 | 0.9169 |
+
+HEVC gained **3.21 dB** over HiReMRI for **1.22% more bytes**. Their whole-tumor Dice means were close to the original-input mean of 0.9399. HEVC also encoded and decoded faster in the separate runtime study.
+
+**What did the last encoder change buy?** With weights and coding tables fixed, refining the final integer symbols improved PSNR and reduced file size in all 12 paired development examinations. Mean PSNR rose 0.426 dB and total bytes fell 1.27%. Refinement cost an extra 34.5 seconds per encode across three timed pairs. [Experiments, measurements and data credits](docs/RESULTS.md)
+
+## Run a component
+
+From the repository root, run this command with Python 3.11 or later.
 
 ```console
 python -I -S -B examples/rans_roundtrip.py 0 1 1 0 2 -1
-python -I -S -B scripts/inspect_release.py --check
 ```
 
-The first command encodes the six integers and checks that the decoder recovers them in order. The second checks the component paths and packaged codec records. [Quickstart and expected output](docs/QUICKSTART.md)
+The standard-library example encodes and recovers all six integers exactly. Full MRI encoding and independent decoding require private workers, verified weights, shared tables and a pinned runtime. Some inherited training exposure is unknown. The study measured image fidelity and automated segmentation. Diagnostic safety remains unevaluated.
 
-## Work with the components
-
-- The component tests exercise scalar coding and the packaged reference record. Optional NumPy and CPU PyTorch tests exercise reversible array preprocessing, phase order and residual tensor shapes. [Developer guide](docs/DEVELOPER_GUIDE.md) · [Test source](tests/test_release_components.py)
-- Full MRI encoding and decoding in a separate receiver process require privately provisioned workers, verified weights, receiver assets, admission records and a pinned runtime. The asset example describes the prerequisites. [Asset categories](configs/assets.example.json) · [Observed dependencies](requirements-observed.txt)
-
-## License and software citation
-
-The project’s contributions are licensed under the Apache License, Version 2.0. Readers obtain numerical libraries under their respective licenses. [License](LICENSE)
-
-*HiReMRI (Hierarchical Residual MRI Compression): Source Components*. Version 0.1.0 [software]. [Versioned GitHub Release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0)
+[Method and source map](docs/METHOD.md) · [Quickstart and expected output](docs/QUICKSTART.md) · [Component tests](docs/DEVELOPER_GUIDE.md) · [Versioned software v0.1.0](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0) · [Software license](LICENSE)
