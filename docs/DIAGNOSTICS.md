@@ -4,6 +4,8 @@
 
 The same 12 development patients each contributed one examination. For the first two readouts, the decoder stopped partway through the complete unrefined file. For the last two, independent decoders reconstructed the respective final streams. One measured file rate therefore belongs to each complete variant. [Figure 2 with all four panels](../README.md#hierarchical-reconstruction-and-symbol-refinement)
 
+The illustrated examination was nearest the median PSNR gain from the base to the second correction (ties resolved by roster order), and the image shows its first axial slice with maximal annotated whole-tumor area.
+
 | Readout | Full PSNR (dB) | Support PSNR (dB) | Full SSIM | Support SSIM | Complete bytes | Bits/scalar |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Base | 27.82 | 20.00 | 0.9122 | 0.5079 | — | — |
@@ -22,7 +24,7 @@ These times cover three prespecified development examinations on an L4. Only the
 
 ## Segmentation preprocessing
 
-The three illustrated examples in [Figure 5](../README.md#tumor-segmentation-from-recovered-volumes) show predictions and annotations in the same geometry. In the typical whole-tumor example the JPEG2000 and TCM predictions extended well beyond the annotation. In the small enhancing-tumor example both methods predicted no enhancing tumor. A separate inspection traced what the segmenter received.
+The [three illustrated examples](../README.md#tumor-segmentation-from-recovered-volumes) were selected in order by first-visit whole-tumor volume nearest the positive median, smallest positive first-visit enhancing tumor among the remaining patients, and largest HiReMRI whole-tumor Dice decline across visits of the remaining patients. Each example shows the first axial slice with maximal annotated area for its selected tumor region. In the typical whole-tumor example the JPEG2000 and TCM predictions extended well beyond the annotation. In the small enhancing-tumor example both methods predicted no enhancing tumor. A separate inspection traced what the segmenter received.
 
 [![Figure 6. Filled mask and crop investigation, T1 normalization statistics, false positives and five whole-tumor overlays in a shared examination.](figures/figure_6_preprocessing_analysis.png)](figures/figure_6_preprocessing_analysis.png)
 
@@ -48,6 +50,8 @@ These interventions use four different controls on the same 12 development exami
 | Refit only the synthesis output layer on 24 training patients | Compare both output layers on the same integers | +0.050 dB on initial symbols (12/12 improved), +0.015 dB on refined symbols (10/12 improved) | Both reconstructions reused existing symbols. |
 | Fine-tune final analysis and synthesis on 128 training patients | Selected HiReMRI, with each encoder choosing symbols for its own decoder | +0.36 dB on average, with gains in all four contrasts for all twelve patients | Independent complete files grew from 10.94 to 11.41 MB (+4.35%), or 0.2042 to 0.2131 bits/scalar. |
 | Score identical initial symbols and contexts under two families of probability tables | Logistic tables used during training versus empirical tables used by the coder | The reconstructed image was fixed | Empirical tables assigned 56.16 million modeled bits versus 70.94 million, a reduction of 14.78 million (20.8%). |
+
+The 20.8% reduction is in total modeled cost across 43,786,848 identical initial symbols and contexts, while the deployed empirical and training-time logistic tables agreed on the direction of the estimated cost change for 21,885,161 of 21,890,784 legal one-step proposals in the final coding pass (99.9743%).
 
 ## Proposed controlled follow-ups
 

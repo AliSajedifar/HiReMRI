@@ -1,107 +1,110 @@
 # HiReMRI
 
-<a name="joint-3d-compression-of-four-contrast-brain-mri-with-hierarchical-residual-coding"></a>
+<a name="hierarchical-residual-mri-compression"></a>
 
-## Hierarchical Residual MRI Compression
+## Joint 3D Compression of Four-Contrast Brain MRI with Hierarchical Residual Coding
 
-Four aligned 3D images can show the same brain anatomy with different tissue contrast. HiReMRI stores these views together in one lossy file. A shared 3D representation captures structure across all four images. Two learned corrections then encode details that the initial reconstruction missed.
+*Research code, figures and results from an unpublished manuscript.*
 
-The main comparison evaluated HiReMRI and four other codecs on **189 BraTS 2023 glioma examinations from 170 patients**.
+A brain MRI examination can include four 3D scans because each contrast reveals different tissue detail. Coding and storing them independently means describing much of the same anatomy four times. We asked how small a joint file could be while retaining the detail a tumor segmentation model uses.
 
-- **11.3× storage reduction.** The compressed source NIfTI files occupied 1,982.07 MB. The complete HiReMRI files occupied 175.73 MB.
-- **40.03 dB peak signal-to-noise ratio (PSNR)** and **0.9896 structural similarity (SSIM)** across the full volumes, at 0.2083 bits per original intensity value.
-- **0.9393 whole-tumor Dice** on the reconstructions. The same nnU-Net segmentation model scored 0.9399 on the original images. Dice measures overlap between the predicted tumor and its annotation, with 1 indicating a perfect match.
+HiReMRI encodes four aligned volumes in one file. A shared 3D representation reconstructs the anatomy across contrasts, then two learned stages correct the errors that remain. We evaluated the resulting images on **189 BraTS 2023 glioma examinations from 170 patients**.
 
-<a name="research-and-engineering-contributions"></a><a name="how-hiremri-reconstructs-an-examination"></a>
+- **Storage.** Across the cohort, the complete examination files took **175.73 MB**, down from **1.98 GB** of compressed NIfTI source files, an **11.3-fold** reduction. Shared decoder assets are counted separately.
+- **Image quality.** HiReMRI reached **40.03 dB** peak signal-to-noise ratio (PSNR) and **0.9896** structural similarity (SSIM) at **0.2083 bits per original intensity value**.
+- **Tumor segmentation.** A fixed nnU-Net scored **0.9393** on HiReMRI and **0.9399** on the original images for whole-tumor Dice. Dice measures how closely the predicted tumor overlaps the annotation, with 1 indicating a perfect match.
 
-## A compact hierarchy of 3D corrections
+<a name="research-and-engineering-contributions"></a><a name="how-hiremri-reconstructs-an-examination"></a><a name="a-compact-hierarchy-of-3d-corrections"></a>
 
-The four views are precontrast T1, contrast-enhanced T1, T2 and T2-FLAIR. The encoder reconstructs each view from the shared base, measures the remaining image error (the residual) and encodes a correction. It repeats that process once. An independent decoder uses the resulting file to reconstruct all four volumes in their original geometry.
+## How HiReMRI works
+
+The encoder starts with precontrast T1, contrast-enhanced T1, T2 and T2-FLAIR. After reconstructing all four from the shared base, it measures the difference from the input images. That difference is the *residual*. The encoder codes a first correction, measures the remaining error and codes a second correction on a finer grid. An independent decoder reconstructs all four volumes in their original geometry.
 
 [![HiReMRI architecture: a shared 3D base, two residual coding stages, the examination file, an independent receiver and encoder-side symbol refinement.](docs/figures/figure_1_architecture.png)](docs/figures/figure_1_architecture.png)
 
-*The base uses a grid at one-sixteenth of the input resolution in each direction. The corrections use quarter- and half-resolution grids. Each stage contributes to a full-resolution image. The examination file carries the coded values, foreground mask, intensity scales and geometry. Decoders reuse the same models and probability tables across examinations.*
-
-On **12 development examinations**, the two corrections raised mean full-volume PSNR from **27.82 to 39.77 dB**, a gain of **11.95 dB**. Their encoders and decoders together contain **72,704 learned parameters**, about **0.64%** of the 11.43 million coefficients in the image transforms and the networks that model coding probabilities.
+*Follow the three coding grids from left to right. The base and both corrections travel in one examination file, and the decoder combines them into four full-resolution volumes.*
 
 <a name="hierarchical-reconstruction-and-symbol-refinement"></a>
 
+### What the two corrections recover
+
+Across **12 development examinations**, the two corrections raised mean full-volume PSNR from **27.82 to 39.77 dB**, a gain of **11.95 dB**. Their encoders and decoders together use **72,704 parameters**, or **0.64%** of the 11.43 million learned coefficients in the image transforms and probability networks.
+
 [![The complete hierarchy study: stage fidelity, paired file-size and fidelity changes, encoder and decoder timing, and progressive MRI reconstruction.](docs/figures/figure_2_hierarchical_reconstruction.png)](docs/figures/figure_2_hierarchical_reconstruction.png)
 
-*Panel a shows fidelity after each stage. The early reconstructions come from stopping the same unrefined file partway through decoding. Panel b pairs the change in PSNR with the change in bytes for each examination after final refinement. Panel c shows encoding and decoding times for three examinations. Panel d follows T2-FLAIR and contrast-enhanced T1 through the stages, with one fixed display window per contrast, in the examination nearest the median gain from the two corrections.*
+*In the bottom panel, follow the same tumor margin from the base image through both corrections. The panels above show the stage gains, the paired changes in quality and file size, and the time spent encoding and decoding.*
 
-The encoder makes one final search over the discrete values it will store. This refinement gave **higher PSNR and a smaller complete file in all 12 examinations**. Mean PSNR rose another **0.43 dB**, and total bytes fell **1.27%**. The decoder reads the chosen values directly. In the three timed pairs, mean encoding time increased by 34.51 s and mean decoding time by 0.11 s. [Stage measurements and timing](docs/DIAGNOSTICS.md#reconstruction-hierarchy)
+A final search at the encoder selected integer values that gave **higher PSNR and smaller files in all 12 examinations**. Mean PSNR rose another 0.43 dB and total bytes fell 1.27%. The decoder reads those integers directly. [Stage results and measured timing](docs/DIAGNOSTICS.md#reconstruction-hierarchy)
 
-<a name="how-did-the-complete-codec-compare"></a><a name="complete-codec-evaluation"></a>
+<a name="how-did-the-complete-codec-compare"></a><a name="complete-codec-evaluation"></a><a name="five-codecs-on-the-same-examinations"></a>
 
-## Five codecs on the same examinations
+## Reconstruction quality and file size
 
-Each codec wrote complete files, which a separate decoder reopened. Each patient contributes equally to the image-quality and segmentation averages. Higher PSNR means lower squared reconstruction error. Full PSNR covers the entire image. Support PSNR covers voxels where at least one original contrast was nonzero.
+We compared five codecs at their achieved file sizes and scored independently decoded images, giving each patient equal weight. The main cohort contained **756 original volumes**. Its **945 codec–examination results** cover **3,780 reconstructed volumes** and, including the original inputs, **1,134 sets of tumor predictions**. These counts include previously computed results reused in the comparison.
 
 | Codec | Complete size (MB) | Bits/scalar | Full PSNR (dB) | Support PSNR (dB) | WT Dice |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Original input | 1,982.07 | — | — | — | 0.9399 |
-| **HiReMRI** | 175.73 | 0.2083 | 40.03 | 32.23 | 0.9393 |
-| 12-bit HEVC | 177.86 | 0.2108 | 43.24 | 35.43 | 0.9392 |
+| **HiReMRI** | **175.73** | 0.2083 | **40.03** | 32.23 | **0.9393** |
+| 12-bit HEVC | 177.86 | 0.2108 | **43.24** | 35.43 | 0.9392 |
 | JPEG2000 | 171.81 | 0.2036 | 36.01 | 29.10 | 0.4000 |
 | TCM | 130.41 | 0.1546 | 36.54 | 28.88 | 0.3886 |
 | ZFP | 136.00 | 0.1612 | 33.90 | 27.03 | 0.9169 |
 
-*WT means whole tumor. Bits/scalar divides the total file size in bits by the number of original intensity values. Sizes use decimal MB. HiReMRI also requires 77.5 MB of shared receiver assets, accounted for separately.*
+*Size is in decimal MB. Bits/scalar counts all transmitted bits per original intensity value. Full PSNR covers the image grid and support PSNR covers voxels where any original contrast was nonzero. Higher PSNR means lower squared error. WT denotes whole tumor.*
 
-HiReMRI achieved **4.02 dB higher full-volume PSNR than JPEG2000** with **2.28% more bytes**. HEVC, including its transmitted foreground mask, achieved **3.21 dB higher PSNR than HiReMRI** with **1.22% more bytes**. HiReMRI and HEVC had nearly identical observed mean WT Dice (0.9393 and 0.9392). TCM and ZFP produced smaller files at their selected settings.
+HiReMRI exceeded JPEG2000 by **4.02 dB** with **2.28% more bytes**. The 12-bit HEVC pipeline, including its foreground mask, exceeded HiReMRI by **3.21 dB** with **1.22% more bytes**. TCM and ZFP ran at lower central rates.
 
 [Full fidelity and segmentation tables](docs/BENCHMARKS.md#central-setting-results) · [Separate four-examination runtime and memory benchmark](docs/RUNTIME_AND_SCOPE.md#fresh-process-timings)
 
 ### One model across four rates
 
-Each of the five codecs ran at four settings on the same **27 examinations from 24 patients**, giving **20 measured operating points**. HiReMRI used the same learned weights at every rate. It varied the spacing between the discrete values available to the final correction.
+All five codecs were evaluated at four settings on **27 examinations from 24 patients**, giving **20 measured operating points**. HiReMRI varies the quantization step of its final correction. The same learned weights and **77.5 MB of shared decoder assets** serve all four rates. TCM codes the four contrasts together within each axial slice and uses four separately trained checkpoints. Its central receiver model file occupies **182.0 MB**.
 
 [![Full-volume and support rate-distortion curves for all five codecs, followed by annotated tumor-region and spatial-gradient errors at the central settings.](docs/figures/figure_3_rate_distortion.png)](docs/figures/figure_3_rate_distortion.png)
 
-*Panels a and b show how full-volume and foreground PSNR changed with file size. Panels c and d compare intensity error within annotated tumor regions and error in the intensity differences between neighboring voxels. Those two panels use each codec’s central setting. Enhancing-tumor intensity error covers the 23 patients and 26 examinations with a nonempty reference region.*
+*The curves show full-volume and foreground fidelity as file size changes. The bars compare errors within annotated tumors and between neighboring voxels at each codec’s central setting.*
 
-At its **lowest measured rate**, HiReMRI reached **39.60 dB**, compared with **37.68 dB** at JPEG2000’s **highest measured rate**. At those two endpoints, HiReMRI gained **1.92 dB** while using **23.4% fewer bytes**.
-
-At the two codecs’ **central settings** on this subset, HiReMRI had **61.2% lower patient-mean squared error** in normalized intensities inside the annotated whole tumor, with **2.86% more bytes** than JPEG2000.
+At its lowest measured rate, HiReMRI reached **39.60 dB** against **37.68 dB** at JPEG2000’s highest measured rate, a **1.92 dB gain with 23.4% fewer bytes**. At the two central settings on this subset, HiReMRI had **61.2% lower patient-mean normalized squared error inside the annotated whole tumor**, with **2.86% more bytes** than JPEG2000.
 
 [All 20 points and segmentation curves](docs/BENCHMARKS.md#four-rates-per-codec) · [Tumor-region and spatial-gradient errors](docs/BENCHMARKS.md#regional-and-gradient-errors)
 
-<a name="tumor-segmentation-from-recovered-volumes"></a>
+<a name="tumor-segmentation-from-recovered-volumes"></a><a name="following-reconstruction-into-tumor-segmentation"></a>
 
-## Following reconstruction into tumor segmentation
+## Tumor segmentation on reconstructed MRI
 
-The fixed nnU-Net predicted tumor regions from each set of four images. The three examples below show how its predictions changed for individual examinations.
+How much did the tumor outlines change when the same nnU-Net read the reconstructed images? We measured the 95th-percentile distance between the predicted and annotated whole-tumor boundaries (HD95). Patient means were **7.29 mm** on the originals, **7.34 mm** on HiReMRI and **7.36 mm** on HEVC. JPEG2000 and TCM reached **74.27 mm** and **74.20 mm**. Lower values mean closer boundaries. All means use the same 374 mm penalty when exactly one mask is empty. [Boundary metric and empty-mask scoring](docs/BENCHMARKS.md#measurement-and-uncertainty)
 
 [![Three complete MRI examples comparing original inputs and five codecs: representative whole-tumor size, a small enhancing tumor, and a selected adverse HiReMRI case.](docs/figures/figure_5_visual_comparison.png)](docs/figures/figure_5_visual_comparison.png)
 
-*Solid cyan outlines the annotation and dashed orange the prediction, both on the same original image. Each intensity row uses a common display window. The first example had a first-visit whole-tumor volume nearest the positive median. Among the remaining patients, the second had the smallest positive first-visit enhancing tumor. The third had the largest HiReMRI whole-tumor Dice decline across visits of the remaining patients. Scores and counts cover the full volume.*
+*Solid cyan marks the annotation and dashed orange the prediction. All methods use a common window within each intensity row. The scores below each example cover its full volume.* [Case-selection rules](docs/DIAGNOSTICS.md#segmentation-preprocessing)
 
-- **Typical whole-tumor volume.** JPEG2000 and TCM produced predictions 3.53 and 3.56 times the annotated volume, respectively.
-- **Small enhancing tumor.** The annotation contained 708 enhancing-tumor voxels. The segmenter predicted 416 on HiReMRI and none anywhere in the volume on JPEG2000 or TCM.
-- **Selected adverse case.** Whole-tumor Dice fell from 0.7936 on the original input to 0.7897 on HiReMRI.
+- **Representative whole-tumor size.** JPEG2000 and TCM predicted 3.53 and 3.56 times the annotated tumor volume.
+- **Small enhancing tumor.** The annotation contained 708 voxels. Dice was **0.5665** on the original images and **0.5569** on HiReMRI. JPEG2000 and TCM predicted no enhancing tumor anywhere in the volume, giving both a Dice of zero.
+- **Largest HiReMRI decline among the remaining visits.** After selecting the first two examples, the largest remaining drop in whole-tumor Dice was **0.0039** (0.39 percentage points), from **0.7936** on the original to **0.7897** on HiReMRI.
 
-<a name="investigating-the-segmenters-preprocessing"></a>
+<a name="investigating-the-segmenters-preprocessing"></a><a name="tracing-the-segmenters-input-processing"></a>
 
-### Tracing the segmenter’s input processing
+### Why look at preprocessing?
 
-ZFP had lower full-volume PSNR than JPEG2000 and TCM, yet much higher whole-tumor Dice. The segmenter recalculates its foreground mask, crop and intensity normalization for each input. A small reconstructed value in a previously zero background voxel can therefore change which voxels enter preprocessing.
+ZFP had the lowest full-volume PSNR in the main comparison, yet its whole-tumor Dice was **0.9169**, compared with **0.4000** for JPEG2000 and **0.3886** for TCM. We traced what the segmenter did before making a prediction. It uses nonzero intensities to define its foreground, crop the image and normalize intensity. Reconstructed background values can change which voxels enter those steps.
 
 [![The complete preprocessing investigation: filled-mask sizes, intensity normalization, false-positive locations, standardized T1 images and five segmentation overlays.](docs/figures/figure_6_preprocessing_analysis.png)](docs/figures/figure_6_preprocessing_analysis.png)
 
-*Three JPEG2000 and two TCM reconstructions were inspected, covering four distinct examinations. In the shared case, the filled preprocessing mask was 5.41 times its original volume for JPEG2000 and 6.75 times for TCM. TCM's mean standardized T1 intensity inside the original mask shifted from about 0 to +2.34.*
+*The inspection covered three JPEG2000 reconstructions and two TCM reconstructions across four distinct examinations. In the shared example, the filled foreground mask expanded to 5.41 times its original size with JPEG2000 and 6.75 times with TCM.*
 
-In each of the five inspected reconstructions, **more than 98% of whole-tumor false positives lay inside the original filled mask**.
+Inside that examination’s original mask, the mean standardized precontrast T1 intensity shifted from approximately zero to **+2.34** with TCM. In all five inspected reconstructions, **over 98% of whole-tumor false positives fell inside the original filled mask**. Cropping and normalization changed together. [Preprocessing measurements and proposed follow-up](docs/DIAGNOSTICS.md#segmentation-preprocessing)
 
-Crop and normalization changed together. A proposed follow-up would hold the decoded voxels fixed and vary the crop and normalization mask independently to measure their effects. [Inspection results and controlled follow-up](docs/DIAGNOSTICS.md#segmentation-preprocessing)
+<a name="diagnosing-the-final-coding-stage"></a>
 
-## Diagnosing the final coding stage
+## What limits the final coding stage?
 
-Four experiments on the 12 development examinations tested how rounding, the learned transforms and the coding probabilities affected reconstruction or rate.
+Four experiments used the same 12 development examinations to evaluate changes in reconstruction or estimated coding cost.
 
-- **Rounding and reconstruction.** Feeding unrounded coefficients to the final decoder improved PSNR by 1.24 dB over the refined reconstruction in an uncoded experiment. Refitting only its output layer on 24 training patients gave a 0.015 dB gain on the same archived refined symbols.
-- **Joint fitting.** Fine-tuning the final encoder and decoder transforms on 128 training patients gained 0.36 dB on independently decoded files, with 4.35% more bytes.
-- **Probability estimates.** For identical symbols and contexts, the tables used by the coder assigned 20.8% fewer modeled bits than the tables used during training. A proposed experiment would test whether using that estimate in training also reduces actual file sizes.
+- **How much detail is lost to rounding?** Feeding continuous values to the final decoder gained **1.24 dB** over the refined output in an uncoded reconstruction.
+- **Could the decoder make better use of the same integers?** Refitting its output layer on 24 training patients gained **0.015 dB** on the same refined symbols.
+- **What changed when both transforms learned together?** Fine-tuning on 128 training patients gained **0.36 dB** in independently decoded files, with **4.35% more bytes**.
+- **Did the training and coding tables favor the same changes?** The coding tables assigned **20.8% fewer modeled bits** to identical initial symbols and contexts. On legal one-step changes in the final pass, the two tables agreed on the direction of the cost change **99.97%** of the time.
 
 [Complete intervention controls and outcomes](docs/DIAGNOSTICS.md#final-stage-experiments)
 
@@ -109,14 +112,12 @@ Four experiments on the 12 development examinations tested how rounding, the lea
 
 ## Research guide
 
-| Guide | Evidence and technical detail |
+| Guide | What it covers |
 | --- | --- |
-| [Method](docs/METHOD.md) | Joint 3D transforms, residual coding, four causal passes, quantization, symbol refinement and the independent receiver |
-| [Benchmarks](docs/BENCHMARKS.md) | Five-codec main comparison, four rates per codec on 27 examinations, regional errors and uncertainty |
-| [Diagnostics](docs/DIAGNOSTICS.md) | Hierarchy and four interventions on 12 development examinations, plus case-level segmentation inspections |
-| [Runtime and scope](docs/RUNTIME_AND_SCOPE.md) | 60 fresh encode/decode pairs on four examinations, hardware, memory and asset availability |
-
-This exploratory evaluation used one fixed segmenter. Incomplete historical training records limit claims about cohort independence. [Study scope and training exposure](docs/RUNTIME_AND_SCOPE.md#study-scope)
+| [Method](docs/METHOD.md) | 3D transforms, four causal passes, symbol refinement and independent decoding |
+| [Benchmarks](docs/BENCHMARKS.md) | Complete reconstruction and segmentation tables, regional errors and patient-level uncertainty |
+| [Diagnostics](docs/DIAGNOSTICS.md) | Development experiments, their controls and the segmentation inspections |
+| [Runtime and scope](docs/RUNTIME_AND_SCOPE.md) | 60 fresh encode/decode pairs on four examinations, hardware and memory. The [study scope](docs/RUNTIME_AND_SCOPE.md#study-scope) describes the single fixed segmenter and incomplete historical training records that limit claims about cohort independence. |
 
 <a name="run-the-public-components"></a>
 
@@ -130,9 +131,9 @@ Run the component checks from the repository root with Python 3.11 or later.
 python -I -B tests/test_release_components.py
 ```
 
-The unittest suite checks scalar coding and packaged reference records. With NumPy it round-trips four synthetic arrays through preprocessing. With CPU PyTorch it checks the placement of eight voxel values and verifies residual tensor shapes using meta tensors. To run just the standard-library checks, use `python -I -S -B tests/test_release_components.py`. The two package-dependent checks then appear as skips. [Quickstart with a six-integer coding example](docs/QUICKSTART.md)
+The suite checks rANS coding and reference records. With NumPy and CPU PyTorch it also checks preprocessing, phase-to-voxel placement and residual tensor shapes. [Quickstart](docs/QUICKSTART.md) · [Developer guide and dependencies](docs/DEVELOPER_GUIDE.md)
 
-Full trained MRI encoding and independent decoding use privately provisioned workers, verified weights, shared receiver assets and the pinned runtime. [Developer guide and dependencies](docs/DEVELOPER_GUIDE.md)
+Full trained MRI encoding and independent decoding require private workers, verified weights, shared receiver assets and the pinned runtime.
 
 ## Software citation and data credits
 
