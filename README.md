@@ -4,15 +4,18 @@
 
 ## Joint 3D Compression of Four-Contrast Brain MRI with Hierarchical Residual Coding
 
-*Research code, figures and results from an unpublished manuscript.*
+*Research code, figures and benchmark results (manuscript in preparation).*
 
-A brain MRI examination can include four 3D scans because each contrast reveals different tissue detail. Coding and storing them independently means describing much of the same anatomy four times. We asked how small a joint file could be while retaining the detail a tumor segmentation model uses.
+A four-contrast brain MRI examination produces four full 3D volumes to store and transfer. Encoding them independently repeats much of the same anatomy. Lossy errors can also change where a tumor segmentation model draws a boundary.
 
-HiReMRI encodes four aligned volumes in one file. A shared 3D representation reconstructs the anatomy across contrasts, then two learned stages correct the errors that remain. We evaluated the resulting images on **189 BraTS 2023 glioma examinations from 170 patients**.
+**HiReMRI** encodes the four aligned volumes in one independently decodable file. A shared 3D base reconstructs all four views. Two learned residual stages correct the remaining errors on finer grids using 72,704 parameters between them. A deterministic encoder-side search refines the final symbols. One set of weights served four rates on a 27-examination subset.
 
-- **Storage.** Across the cohort, the complete examination files took **175.73 MB**, down from **1.98 GB** of compressed NIfTI source files, an **11.3-fold** reduction. Shared decoder assets are counted separately.
-- **Image quality.** HiReMRI reached **40.03 dB** peak signal-to-noise ratio (PSNR) and **0.9896** structural similarity (SSIM) at **0.2083 bits per original intensity value**.
-- **Tumor segmentation.** A fixed nnU-Net scored **0.9393** on HiReMRI and **0.9399** on the original images for whole-tumor Dice. Dice measures how closely the predicted tumor overlaps the annotation, with 1 indicating a perfect match.
+**Main findings across 189 BraTS 2023 glioma examinations from 170 patients**
+
+- **11.3× storage reduction.** HiReMRI compressed **1.98 GB** of source NIfTI files (`.nii.gz`) to **175.73 MB**, or **0.2083 bits/scalar**.
+- **4.02 dB above JPEG2000 at a similar file size.** HiReMRI reached **40.03 dB** full-volume PSNR and **0.9896** full-volume structural similarity (SSIM). At its measured rate, 12-bit HEVC scored 3.21 dB above HiReMRI.
+- **Whole-tumor Dice close to the original.** The same nnU-Net scored **0.9393** on HiReMRI, **0.9399** on the originals, **0.9392** on HEVC, **0.4000** on JPEG2000 and **0.3886** on TCM. TCM operated at a lower rate.
+- **Image quality and tumor overlap ranked the codecs differently.** ZFP scored lowest on PSNR yet surpassed JPEG2000 and TCM on tumor overlap. Inspection of selected cases showed how far nnU-Net’s foreground mask expanded and how its intensity normalization shifted.
 
 <a name="research-and-engineering-contributions"></a><a name="how-hiremri-reconstructs-an-examination"></a><a name="a-compact-hierarchy-of-3d-corrections"></a>
 
@@ -22,7 +25,7 @@ The encoder starts with precontrast T1, contrast-enhanced T1, T2 and T2-FLAIR. A
 
 [![HiReMRI architecture: a shared 3D base, two residual coding stages, the examination file, an independent receiver and encoder-side symbol refinement.](docs/figures/figure_1_architecture.png)](docs/figures/figure_1_architecture.png)
 
-*Follow the three coding grids from left to right. The base and both corrections travel in one examination file, and the decoder combines them into four full-resolution volumes.*
+*The base and both corrections use progressively finer grids. The decoder combines the three streams from one examination file to recover four full-resolution volumes.*
 
 <a name="hierarchical-reconstruction-and-symbol-refinement"></a>
 
@@ -32,15 +35,15 @@ Across **12 development examinations**, the two corrections raised mean full-vol
 
 [![The complete hierarchy study: stage fidelity, paired file-size and fidelity changes, encoder and decoder timing, and progressive MRI reconstruction.](docs/figures/figure_2_hierarchical_reconstruction.png)](docs/figures/figure_2_hierarchical_reconstruction.png)
 
-*In the bottom panel, follow the same tumor margin from the base image through both corrections. The panels above show the stage gains, the paired changes in quality and file size, and the time spent encoding and decoding.*
+*The bottom panel shows how the two corrections recover detail around the same tumor margin. The panels above quantify stage gains, changes in file size and quality after refinement, and time spent encoding and decoding.*
 
-A final search at the encoder selected integer values that gave **higher PSNR and smaller files in all 12 examinations**. Mean PSNR rose another 0.43 dB and total bytes fell 1.27%. The decoder reads those integers directly. [Stage results and measured timing](docs/DIAGNOSTICS.md#reconstruction-hierarchy)
+A final search at the encoder selected integer values that gave **higher PSNR and smaller files in all 12 examinations**. Mean PSNR rose another 0.43 dB and total bytes fell 1.27%. Across three timed pairs, refinement added 34.5 s to mean encoding time. Mean decoding took 49.4 s before refinement and 49.5 s after it. [Stage results and measured timing](docs/DIAGNOSTICS.md#reconstruction-hierarchy)
 
 <a name="how-did-the-complete-codec-compare"></a><a name="complete-codec-evaluation"></a><a name="five-codecs-on-the-same-examinations"></a>
 
 ## Reconstruction quality and file size
 
-We compared five codecs at their achieved file sizes and scored independently decoded images, giving each patient equal weight. The main cohort contained **756 original volumes**. Its **945 codec–examination results** cover **3,780 reconstructed volumes** and, including the original inputs, **1,134 sets of tumor predictions**. These counts include previously computed results reused in the comparison.
+We compared five codecs at their achieved file sizes and scored independently decoded images, giving each patient equal weight. The main cohort contained **756 original volumes**. Its **945 codec–examination results** cover **3,780 reconstructed volumes** and, including the original inputs, **1,134 sets of tumor predictions**.
 
 | Codec | Complete size (MB) | Bits/scalar | Full PSNR (dB) | Support PSNR (dB) | WT Dice |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -51,7 +54,7 @@ We compared five codecs at their achieved file sizes and scored independently de
 | TCM | 130.41 | 0.1546 | 36.54 | 28.88 | 0.3886 |
 | ZFP | 136.00 | 0.1612 | 33.90 | 27.03 | 0.9169 |
 
-*Size is in decimal MB. Bits/scalar counts all transmitted bits per original intensity value. Full PSNR covers the image grid and support PSNR covers voxels where any original contrast was nonzero. Higher PSNR means lower squared error. WT denotes whole tumor.*
+*Size is in decimal MB, with shared decoder assets counted separately. Bits/scalar counts transmitted bits per original scalar intensity. Full PSNR covers the image grid and support PSNR covers voxels where any original contrast was nonzero. Higher PSNR means lower squared error. WT denotes whole tumor.*
 
 HiReMRI exceeded JPEG2000 by **4.02 dB** with **2.28% more bytes**. The 12-bit HEVC pipeline, including its foreground mask, exceeded HiReMRI by **3.21 dB** with **1.22% more bytes**. TCM and ZFP ran at lower central rates.
 
@@ -73,7 +76,7 @@ At its lowest measured rate, HiReMRI reached **39.60 dB** against **37.68 dB** a
 
 ## Tumor segmentation on reconstructed MRI
 
-How much did the tumor outlines change when the same nnU-Net read the reconstructed images? We measured the 95th-percentile distance between the predicted and annotated whole-tumor boundaries (HD95). Patient means were **7.29 mm** on the originals, **7.34 mm** on HiReMRI and **7.36 mm** on HEVC. JPEG2000 and TCM reached **74.27 mm** and **74.20 mm**. Lower values mean closer boundaries. All means use the same 374 mm penalty when exactly one mask is empty. [Boundary metric and empty-mask scoring](docs/BENCHMARKS.md#measurement-and-uncertainty)
+Dice measures the overlap between a predicted tumor and its annotation, with 1 indicating a perfect match. To see where the outlines differed, we also measured the 95th-percentile distance between their boundaries (HD95). Patient means were **7.29 mm** on the originals, **7.34 mm** on HiReMRI and **7.36 mm** on HEVC. JPEG2000 and TCM reached **74.27 mm** and **74.20 mm**. Lower values mean closer boundaries under the study’s scoring policy. [Boundary metric and empty-mask scoring](docs/BENCHMARKS.md#measurement-and-uncertainty)
 
 [![Three complete MRI examples comparing original inputs and five codecs: representative whole-tumor size, a small enhancing tumor, and a selected adverse HiReMRI case.](docs/figures/figure_5_visual_comparison.png)](docs/figures/figure_5_visual_comparison.png)
 
