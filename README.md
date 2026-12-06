@@ -6,7 +6,7 @@
 
 *Research code, figures and benchmark results (manuscript in preparation).*
 
-A four-contrast brain MRI examination produces four full 3D volumes to store and transfer. Encoding them independently repeats much of the same anatomy. Lossy errors can also change where a tumor segmentation model draws a boundary.
+A four-contrast brain MRI exam produces four 3D views of the same anatomy (T1, T1ce, T2, and T2-FLAIR). Those scans take space to archive and time to send between clinics or load for model training. A codec that works one contrast or one slice at a time misses patterns shared across scans or between neighboring slices. Even when the average error across an image is small, lossy compression can change where a segmentation model draws the tumor boundary.
 
 **HiReMRI** encodes the four aligned volumes in one independently decodable file. A shared 3D base reconstructs all four views. Two learned residual stages correct the remaining errors on finer grids using 72,704 parameters between them. A deterministic encoder-side search refines the final symbols. One set of weights served four rates on a 27-examination subset.
 
