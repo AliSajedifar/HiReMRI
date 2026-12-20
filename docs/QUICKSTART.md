@@ -1,4 +1,12 @@
-# Run the integer example
+# Run the HiReMRI examples
+
+## Load the pretrained PC96 weights
+
+Follow the [CPU setup instructions](https://huggingface.co/MaxiWb/HiReMRI-PC96#load-the-weights) in a fresh directory on Linux x86-64 with Python 3.12. The commands check out the tested source revision, install the dependencies and verify the [downloaded weights, configuration and example](https://huggingface.co/MaxiWb/HiReMRI-PC96/tree/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3) against their SHA-256 checksums.
+
+A successful run prints `Strictly loaded head, parent, side2, side4` followed by the shapes and mean absolute values of eight outputs. The example uses synthetic inputs and produces no compressed file. See [full codec requirements](METHOD.md#full-codec-requirements) for the additional software and assets needed to encode MRI examinations.
+
+## Run the integer example
 
 Download the versioned source-components ZIP from the release, extract it, and open a terminal in the folder containing `README.md`. Python 3.11 or later is sufficient. The following commands run on CPU and keep the encoded and decoded buffers in memory.
 

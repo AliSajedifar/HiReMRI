@@ -6,6 +6,10 @@
 
 *Research code, figures and benchmark results (manuscript in preparation).*
 
+The **[pretrained HiReMRI PC96 weights](https://huggingface.co/MaxiWb/HiReMRI-PC96)** used in the study are openly available on Hugging Face for noncommercial research. No sign-in is required.
+
+[Download Safetensors (46.6 MB)](https://huggingface.co/MaxiWb/HiReMRI-PC96/resolve/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/model.safetensors) · [Run the CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96#load-the-weights) · [SHA-256 checksums](https://huggingface.co/MaxiWb/HiReMRI-PC96/resolve/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/SHA256SUMS)
+
 A four-contrast brain MRI exam produces four 3D views of the same anatomy (T1, T1ce, T2, and T2-FLAIR). Those scans take space to archive and time to send between clinics or load for model training. A codec that works one contrast or one slice at a time misses patterns shared across scans or between neighboring slices. Even when the average error across an image is small, lossy compression can change where a segmentation model draws the tumor boundary.
 
 **HiReMRI** encodes the four aligned volumes in one independently decodable file. A shared 3D base reconstructs all four views. Two learned residual stages correct the remaining errors on finer grids using 72,704 parameters between them. A deterministic encoder-side search refines the final symbols. One set of weights served four rates on a 27-examination subset.
@@ -136,10 +140,12 @@ python -I -B tests/test_release_components.py
 
 The suite checks rANS coding and reference records. With NumPy and CPU PyTorch it also checks preprocessing, phase-to-voxel placement and residual tensor shapes. [Quickstart](docs/QUICKSTART.md) · [Developer guide and dependencies](docs/DEVELOPER_GUIDE.md)
 
-Full trained MRI encoding and independent decoding require private workers, verified weights, shared receiver assets and the pinned runtime.
+The [CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96/blob/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/example.py) loads the published weights and runs the joint 3D base, both residual transforms and the probability head on synthetic inputs. [Full MRI encoding and independent decoding](docs/RUNTIME_AND_SCOPE.md#software-and-assets) still require private workers, additional receiver assets and the pinned runtime.
 
 ## Software citation and data credits
 
 *HiReMRI (Hierarchical Residual MRI Compression): Source Components*. Version 0.1.0 [software]. [Versioned software release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0)
 
-The software uses the Apache 2.0 license. The MRI panels show derived views from BraTS 2023 adult glioma under the dataset's noncommercial terms. [Software license](LICENSE) · [BraTS attribution, citations and figure terms](docs/RESULTS.md#data-and-credits)
+Apache 2.0 covers the [source software](LICENSE). The [model card](https://huggingface.co/MaxiWb/HiReMRI-PC96#use-and-attribution) explains that no separate reuse license is granted for the weights.
+
+The MRI panels show derived views from BraTS 2023 adult glioma under the dataset's noncommercial terms. [BraTS attribution, citations and figure terms](docs/RESULTS.md#data-and-credits)

@@ -33,6 +33,8 @@ The historical comparison used co-registered BraTS 2023 adult glioma examination
 
 ## Software and assets
 
-The public release provides array preprocessing, residual transforms and phase shuffling, neural and entropy components, a scalar rANS round trip, and optional synthetic component checks. Full MRI encoding and independent decoding use private producer and receiver workers, verified weights, quantizers and probability tables, input admission records, and the pinned numerical runtime. The 77.5 MB HiReMRI receiver asset set is shared across examinations and operating points. The TCM central checkpoint's receiver model file occupies 182.0 MB.
+The public release provides array preprocessing, residual transforms and phase shuffling, neural and entropy components, a scalar rANS round trip, and optional synthetic component checks. The [PC96 weights and CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96) are available separately on Hugging Face.
+
+The 46.6 MB Safetensors file contains the learned parameters and base entropy buffers. Full MRI encoding and independent decoding also require private producer and receiver workers, quantizers and probability tables, input admission records, and the pinned numerical runtime. The 77.5 MB HiReMRI receiver asset set includes non-neural assets and is shared across examinations and operating points. The TCM central checkpoint's receiver model file occupies 182.0 MB.
 
 [Reader quickstart](QUICKSTART.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Asset categories](../configs/assets.example.json) · [v0.1.0 software release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0) · [Data and credits](RESULTS.md#data-and-credits)
