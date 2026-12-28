@@ -1,6 +1,7 @@
 """Restricted, explicit NIfTI-1 adapter. No identifiers or text fields in streams."""
 
 import gzip
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -42,6 +43,8 @@ def geometry(header):
 def _header(record):
     need(
         type(record) is dict
+        and {"qform_code", "sform_code", "xyzt_units", "spatial_f32le_hex"}
+        <= record.keys()
         and all(
             type(record[k]) is int and record[k] in range(6)
             for k in ("qform_code", "sform_code")
@@ -55,7 +58,10 @@ def _header(record):
         "Expected NIfTI millimetres and valid units",
     )
     encoded = record["spatial_f32le_hex"]
-    need(type(encoded) is str and len(encoded) == 176, "Invalid spatial field length")
+    need(
+        type(encoded) is str and re.fullmatch("[0-9a-f]{176}", encoded),
+        "Invalid NIfTI spatial field encoding",
+    )
     values = np.frombuffer(bytes.fromhex(encoded), "<f4")
     need(
         len(values) == 22

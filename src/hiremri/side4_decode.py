@@ -1,12 +1,12 @@
 """Independent bounded reconstruction of the sixteen quarter-grid channels."""
 
 import hashlib
-import zlib
+import struct
 
 import numpy as np
 
 from . import planes
-from .common import GRID4, need
+from .common import GRID4, PC96Error, need
 from .native import causal_phase
 from .side4 import (
     ANCHORS,
@@ -41,16 +41,8 @@ def _legacy(raw, required):
             and count == (n if kind == 0 else required.size),
             "Invalid signed frame layout",
         )
-        obj = zlib.decompressobj()
-        packed = obj.decompress(body[CHANNEL.size :], count * width + 1)
-        need(
-            obj.eof
-            and not obj.unused_data
-            and not obj.unconsumed_tail
-            and len(packed) == count * width
-            and hashlib.sha256(packed).digest() == h,
-            "Signed plane integrity",
-        )
+        packed = planes.inflate(body[CHANNEL.size :], count * width)
+        need(hashlib.sha256(packed).digest() == h, "Signed plane checksum")
         values = (
             np.frombuffer(packed, np.uint8)
             .reshape(width, count)
@@ -213,6 +205,12 @@ def decode_frames(frames, required, book):
     need(len(frames) == 16, "Expected sixteen SIDE4 channels")
     sites = phase_sites(required)
     history = np.zeros(GRID4, np.uint16)
-    return np.stack(
-        [_decode(f, required, sites, c, book, history) for c, f in enumerate(frames)]
-    )
+    channels = []
+    for c, frame in enumerate(frames):
+        try:
+            channels.append(_decode(frame, required, sites, c, book, history))
+        except struct.error as error:
+            raise PC96Error(f"SIDE4 channel {c}: truncated frame header") from error
+        except PC96Error as error:
+            raise PC96Error(f"SIDE4 channel {c}: {error}") from error
+    return np.stack(channels)

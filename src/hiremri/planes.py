@@ -9,14 +9,27 @@ except ImportError:
 import zlib
 import numpy as np
 
+from .common import PC96Error, need as require
+
 BLOCK = 2048
 MODES = ("ZZ_BYTES_ZLIB6", "ZZ_BITS_ZLIB6", "ZZ_BITS_XZ6")
 MAX_COUNT = 40 * 64 * 64
 
 
-def require(ok: bool, message: str) -> None:
-    if not ok:
-        raise ValueError(message)
+def inflate(body: bytes, expected: int) -> bytes:
+    """Apply the same output limit and stream boundary to both zlib plane layouts."""
+    require(0 <= expected <= 8 * MAX_COUNT, "Invalid expanded plane size")
+    try:
+        obj = zlib.decompressobj()
+        raw = obj.decompress(body, expected + 1)
+    except zlib.error as error:
+        raise PC96Error("Invalid zlib plane payload") from error
+    require(
+        obj.eof and not obj.unused_data and not obj.unconsumed_tail,
+        "Zlib plane boundary differs",
+    )
+    require(len(raw) == expected, "Expanded plane length differs")
+    return raw
 
 
 def mapped(values: np.ndarray) -> tuple[np.ndarray, int, int]:
@@ -106,20 +119,19 @@ def decode(meta: dict, body: bytes) -> np.ndarray:
         "Frame length differs",
     )
     if mode == "ZZ_BITS_XZ6":
-        obj = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 * 1024**2)
-        raw = obj.decompress(body, max_length=expected + 1)
+        require(lzma is not None, "XZ planes require Python lzma support")
+        try:
+            obj = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 * 1024**2)
+            raw = obj.decompress(body, max_length=expected + 1)
+        except lzma.LZMAError as error:
+            raise PC96Error("Invalid XZ plane or decoder memory limit exceeded") from error
         require(
             obj.eof and not obj.unused_data and obj.check == lzma.CHECK_CRC32,
             "XZ boundary/check differs",
         )
+        require(len(raw) == expected, "Expanded XZ plane length differs")
     else:
-        obj = zlib.decompressobj()
-        raw = obj.decompress(body, expected + 1)
-        require(
-            obj.eof and not obj.unused_data and not obj.unconsumed_tail,
-            "Zlib boundary differs",
-        )
-    require(len(raw) == expected, "Expanded length differs")
+        raw = inflate(body, expected)
     u = unpack_planes(raw, n, b, mode != "ZZ_BYTES_ZLIB6")
     require(not u.size or int(u.max()) < (1 << b), "Unsigned range differs")
     j = u.astype(np.int64)
