@@ -8,10 +8,11 @@ import numpy as np
 import torch
 
 from . import models, transport
-from .common import FACTORS, NATIVE_SHAPES, PAD, ROLES, digest, need, pad
+from .common import FACTORS, NATIVE_SHAPES, OFFSET_POLICIES, PAD, digest, need, pad, sha
 from .context import context, required_latents
 from .native import mask_encode
 from .profiles import quantizers
+from .receipts import receipt, voxel_hashes
 from .side2 import populations
 from .side2_encode import encode_symbols
 from .side4_encode import encode_frames
@@ -28,8 +29,8 @@ def _symbols(tensor, center):
     return residual.int().numpy()
 
 
-def _parent(graph, padded, trace):
-    y = graph.parent.g_a(torch.from_numpy(padded)[None].cuda())
+def _parent(graph, padded, trace, device):
+    y = graph.parent.g_a(torch.from_numpy(padded)[None].to(device))
     z = graph.parent.h_a(y)
     need(
         list(y.shape) == NATIVE_SHAPES["y"] and list(z.shape) == NATIVE_SHAPES["z"],
@@ -45,7 +46,7 @@ def _parent(graph, padded, trace):
     yp, yt = graph.y_tables.encode(qy, rows)
     streams = {"z.rans": zp, "z.tail": zt, "y.rans": yp, "y.tail": yt}
     del y, z
-    b0 = models.synthesize_base(graph, streams, trace)
+    b0 = models.synthesize_base(graph, streams, trace, device)
     need(
         trace["y"] == digest(qy) and trace["y_rows"] == digest(rows),
         "Native y round trip",
@@ -64,15 +65,65 @@ def _write(output, raw):
         os.link(dest, output)
 
 
+def _choose_file(bundles, trace, images, *, parts, factor, records, **shared):
+    """Compare signaled lengths in preference order, with the historical bundle first."""
+    best = None
+    comparing = len(bundles) > 1
+    for bundle in bundles:
+        candidate = {
+            **trace,
+            "effective_rows": bundle.effective_rows,
+            "offsets": list(bundle.offsets),
+            **images,
+        }
+        groups = b"".join(bundle.groups)
+        raw = transport.choose(
+            **shared,
+            parts=parts,
+            factor=factor,
+            records=records,
+            offsets=np.asarray(bundle.offsets, np.int8).tobytes(),
+            groups=groups,
+            trace=candidate,
+            skip_oversize=comparing,
+        )
+        if raw is None:
+            del groups
+            continue
+        checked = transport.unpack(raw, parts)
+        need(
+            checked.checks == transport.commitments(candidate)
+            and checked.factor == factor
+            and checked.records == records
+            and checked.report["offsets"] == candidate["offsets"]
+            and checked.report["ledger"]["side2"] == len(groups),
+            "Serialized commitments, allocation, geometry or SIDE2 data differ",
+        )
+        if comparing:
+            need(
+                checked.report["side2_sha256"] == sha(groups),
+                "Serialized SIDE2 groups differ from the offset candidate",
+            )
+        if best is None or len(raw) < len(best[0]):
+            best = raw, candidate, checked.report
+        del checked, groups
+    need(best is not None, "Examination exceeds the PC96 size bounds")
+    return best
+
+
 @torch.inference_mode()
-def encode_exam(paths, folder, output, factor):
+def encode_exam(paths, folder, output, factor, *, offset_policy="historical"):
     start = time.perf_counter()
     need(type(factor) in (float, int) and factor in FACTORS, "Unsupported PC96 factor")
+    need(
+        type(offset_policy) is str and offset_policy in OFFSET_POLICIES,
+        "Use historical or complete-size for the offset policy",
+    )
     need(not output.exists() and not output.is_symlink(), "Choose a new bitstream path")
-    source, mask, scales, records = prepare(paths)
-    models.configure()
-    torch.cuda.reset_peak_memory_stats()
-    graph = models.load_models(folder, analysis=True)
+    source, mask, scales, records, source_voxels = prepare(paths)
+    device = models.configure()
+    torch.cuda.reset_peak_memory_stats(device)
+    graph = models.load_models(folder, analysis=True, device=device)
     profile4, profile = quantizers(graph.parts, factor)
     trace = {
         "support": digest(mask),
@@ -80,10 +131,13 @@ def encode_exam(paths, folder, output, factor):
         "scales": scales.tolist(),
     }
     padded = pad(source)
-    native, b0 = _parent(graph, padded, trace)
+    native, b0 = _parent(graph, padded, trace, device)
     del graph.parent
     torch.cuda.empty_cache()
-    residual = torch.from_numpy(padded)[None].cuda() - torch.from_numpy(b0)[None].cuda()
+    residual = (
+        torch.from_numpy(padded)[None].to(device)
+        - torch.from_numpy(b0)[None].to(device)
+    )
     y4 = graph.side4.encode_residual(residual).cpu().numpy()
     del residual
     q4 = profile4.hard(y4)[0]
@@ -93,7 +147,7 @@ def encode_exam(paths, folder, output, factor):
     trace.update(q4=digest(q4), required4=digest(req))
     frames = encode_frames(q4, req, graph.book)
     mask_frame = mask_encode(mask)
-    first = models.first_correction(b0, q4, profile4, graph.side4.decoder, mask)
+    first = models.first_correction(b0, q4, profile4, graph.side4.decoder, mask, device)
     trace["B1"] = digest(first)
     del b0, graph.side4
     torch.cuda.empty_cache()
@@ -101,7 +155,7 @@ def encode_exam(paths, folder, output, factor):
     residual = np.subtract(padded, pad(first), dtype=np.float32)
     del padded
     y2 = (
-        graph.side2.encode_residual(torch.from_numpy(residual)[None].cuda())
+        graph.side2.encode_residual(torch.from_numpy(residual)[None].to(device))
         .cpu()
         .numpy()
     )
@@ -113,7 +167,7 @@ def encode_exam(paths, folder, output, factor):
     trace.update(required2=digest(ctx.required), implicit_zeros=digest(ctx.zeros))
     counts = populations(ctx)
     torch.cuda.empty_cache()
-    image, offsets, groups = encode_symbols(
+    image, bundles = encode_symbols(
         ctx,
         q,
         graph.head,
@@ -124,38 +178,34 @@ def encode_exam(paths, folder, output, factor):
         first,
         mask,
         trace,
+        device=device,
+        compare_offsets=offset_policy == "complete-size",
     )
     restored = models.restore(image, scales)
-    trace.update(normalized=digest(image), restored=digest(restored))
-    raw = transport.choose(
-        mask_frame,
-        native,
-        frames,
-        scales,
-        records,
-        graph.parts,
-        factor,
-        counts,
-        16 * int(ctx.required.sum()),
-        profile.omission_enabled(),
-        offsets,
-        groups,
+    images = {"normalized": digest(image), "restored": digest(restored)}
+    raw, trace, report = _choose_file(
+        bundles,
         trace,
+        images,
+        mask=mask_frame,
+        native=native,
+        alternatives=frames,
+        scales=scales,
+        records=records,
+        parts=graph.parts,
+        factor=factor,
+        counts=counts,
+        required=16 * int(ctx.required.sum()),
+        omit=profile.omission_enabled(),
     )
-    checked = transport.unpack(raw, graph.parts)
-    need(
-        checked.checks == transport.commitments(trace) and checked.factor == factor,
-        "Serialized commitments or allocation",
-    )
-    hashes = {
-        role: digest(a.transpose(2, 1, 0))
-        for role, a in zip(ROLES, restored, strict=True)
-    }
+    del bundles
+    hashes = voxel_hashes(a.transpose(2, 1, 0) for a in restored)
     _write(output, raw)
     return {
-        **checked.report,
+        **receipt(report, records, hashes, source_voxels=source_voxels),
+        "offset_policy": offset_policy,
+        "offset_choice": "adjusted" if any(report["offsets"]) else "zero",
         "trace": trace,
-        "voxels": hashes,
         "seconds": time.perf_counter() - start,
-        "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
+        "peak_cuda_bytes": torch.cuda.max_memory_allocated(device),
     }

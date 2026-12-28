@@ -9,6 +9,7 @@ import numpy as np
 
 ROLES = ("t1n", "t1c", "t2w", "t2f")
 FACTORS = (1.25, 1.125, 1.0, 0.8)
+OFFSET_POLICIES = ("historical", "complete-size")
 XYZ = (240, 240, 155)
 DHW = XYZ[::-1]
 PAD = ((2, 3), (8, 8), (8, 8))
@@ -27,9 +28,18 @@ GEOMETRY = {
 }
 
 
+class PC96Error(ValueError):
+    """A diagnostic safe to show without file names, identifiers or input values."""
+
+
 def need(ok, message):
     if not ok:
-        raise ValueError(message)
+        raise PC96Error(message)
+
+
+def file_identity(info):
+    """Compare a path stat and an open file stat across aliases and hard links."""
+    return info.st_dev, info.st_ino
 
 
 def sha(raw):

@@ -17,6 +17,7 @@ from .common import (
     NATIVE,
     NATIVE_SHAPES,
     PADDED,
+    PC96Error,
     ROLES,
     SCALARS,
     canonical,
@@ -80,8 +81,12 @@ def parse(raw, magic, max_size, max_header):
         hashlib.sha256(encoded).digest() == hh and hashlib.sha256(body).digest() == bh,
         "Container integrity",
     )
-    obj = json.loads(encoded)
-    need(type(obj) is dict and encoded == canonical(obj), "Expected canonical metadata")
+    try:
+        obj = json.loads(encoded)
+        valid = type(obj) is dict and encoded == canonical(obj)
+    except (ValueError, RecursionError) as error:
+        raise PC96Error("Invalid PC96 header JSON") from error
+    need(valid, "Expected canonical metadata")
     return obj, body
 
 
@@ -106,8 +111,11 @@ def carrier(raw):
                 8 <= n <= MAX_FILE and len(raw) == WRAPPER.size + size,
                 "Envelope lengths",
             )
-            d = zlib.decompressobj(15)
-            inner = d.decompress(raw[WRAPPER.size :], n + 1)
+            try:
+                d = zlib.decompressobj(15)
+                inner = d.decompress(raw[WRAPPER.size :], n + 1)
+            except zlib.error as error:
+                raise PC96Error("Invalid DEFLATE payload in PC96 envelope") from error
             need(
                 len(inner) == n
                 and not d.unused_data
@@ -118,7 +126,7 @@ def carrier(raw):
                 "Invalid or incomplete envelope",
             )
             return kind, True, inner
-    raise ValueError("Unknown carrier version")
+    raise PC96Error("Unknown carrier version")
 
 
 def signal(raw, parts, factor):
@@ -140,7 +148,7 @@ def split(raw, parts):
     for f in FACTORS:
         if f != 1.0 and profile == allocation(parts, f):
             return f, body
-    raise ValueError("Unsupported allocation profile")
+    raise PC96Error("Unsupported allocation profile")
 
 
 def base_header(kind, mask, native, frames, scales, records):
@@ -190,7 +198,10 @@ def choose(
     offsets,
     groups,
     trace,
+    *,
+    skip_oversize=False,
 ):
+    """Choose a signaled file. Only a comparison can skip oversized carriers."""
     old, new = alternatives
     first = "R9" if all(f[0] in (4, 5) for f in old) else "mixed"
     variants = [(first, old)]
@@ -208,10 +219,10 @@ def choose(
             kind, base, parts, factor, counts, required, omit, commitments(trace)
         )
         inner = frame(plain, h, offsets + base + groups)
-        need(
-            len(base) <= MAX_BASE and len(inner) <= MAX_FILE,
-            "Examination exceeds the PC96 size bounds",
-        )
+        if len(base) > MAX_BASE or len(inner) > MAX_FILE:
+            if skip_oversize:
+                continue
+            raise PC96Error("Examination exceeds the PC96 size bounds")
         wrapped = wrap(compressed, inner)
         selected = min((inner, wrapped), key=len)
         trace["candidates"][kind] = {
@@ -221,7 +232,7 @@ def choose(
         }
         if best is None or len(selected) < len(best):
             best = selected
-    return signal(best, parts, factor)
+    return None if best is None else signal(best, parts, factor)
 
 
 def _uint(n, minval, maxval):
@@ -230,6 +241,11 @@ def _uint(n, minval, maxval):
 
 
 def _sections(bh, body, kind):
+    need(
+        {"mask_bytes", "native", "channels", "scales_f32le_hex", "restoration"}
+        <= bh.keys(),
+        "Incomplete PC96 base header",
+    )
     pos = _uint(bh["mask_bytes"], 1, len(body))
     mask = body[:pos]
     native = {}
@@ -238,6 +254,7 @@ def _sections(bh, body, kind):
         "Expected four native segments",
     )
     for name, item in zip(NATIVE, bh["native"], strict=True):
+        need(type(item) is dict and "bytes" in item, "Invalid native segment record")
         n = _uint(item["bytes"], 0, len(body) - pos)
         need(
             (n >= 4 if name.endswith(".rans") else n % 4 == 0),
@@ -248,21 +265,31 @@ def _sections(bh, body, kind):
     frames = []
     sizes = bh["channels"]
     need(type(sizes) is list and len(sizes) == 16, "Expected sixteen SIDE4 channels")
-    for v in sizes:
-        n = _uint(v, 1, min(len(body) - pos, 2 * 1024**2))
+    allowed = {"R9": (4, 5), "R12": (5, 6), "mixed": range(6)}[kind]
+    for channel, n in enumerate(sizes):
+        need(
+            type(n) is int and 1 <= n <= min(len(body) - pos, 2 * 1024**2),
+            f"SIDE4 channel {channel}: invalid frame length",
+        )
+        need(
+            body[pos] in allowed and (kind != "R12" or channel != 0 or body[pos] == 5),
+            f"SIDE4 channel {channel}: mode incompatible with the carrier",
+        )
         frames.append(body[pos : pos + n])
         pos += n
     modes = [f[0] for f in frames]
     need(
         pos == len(body)
-        and (
-            (kind == "R9" and set(modes) <= {4, 5})
-            or (kind == "R12" and set(modes) == {5, 6} and modes[0] == 5)
-            or (kind == "mixed" and min(modes) < 4 and max(modes) <= 5)
-        ),
-        "Invalid frame coverage or mode family",
+        and (kind != "R12" or 6 in modes)
+        and (kind != "mixed" or min(modes) < 4),
+        "Invalid SIDE4 frame coverage or mode family",
     )
-    scales = np.frombuffer(bytes.fromhex(bh["scales_f32le_hex"]), "<f4")
+    encoded = bh["scales_f32le_hex"]
+    need(
+        type(encoded) is str and re.fullmatch("[0-9a-f]{32}", encoded),
+        "Invalid FP32 scale encoding",
+    )
+    scales = np.frombuffer(bytes.fromhex(encoded), "<f4")
     need(
         scales.shape == (4,) and np.isfinite(scales).all() and (scales > 1e-8).all(),
         "Invalid intensity scales",
@@ -284,6 +311,13 @@ def unpack(raw, parts):
     kind, wrapped, inner = carrier(body)
     outer, base_tag, _ = GRAMMARS[kind]
     h, content = parse(inner, outer, MAX_FILE, 32768)
+    need(
+        {"subset_counts", "required_symbols", "zero_elision_enabled", "commitments"}
+        <= h.keys()
+        and type(h.get("base")) is dict
+        and "bytes" in h["base"],
+        "Incomplete PC96 outer header",
+    )
     n = _uint(h["base"]["bytes"], PREFIX.size + 1, min(MAX_BASE, len(content) - 32))
     base = content[32 : 32 + n]
     counts = h["subset_counts"]

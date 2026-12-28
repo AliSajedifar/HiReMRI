@@ -1,6 +1,7 @@
 """Causal probability contexts on the half-resolution grid."""
 
 import itertools
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -30,22 +31,28 @@ def decisions(head, ctx, p):
     b = np.zeros(m.shape, np.uint8)
 
     @torch.inference_mode()
-    def tile(local):
+    def tile(local, dst):
         origin = tuple(a - 2 for a in local)
         f = ctx.features(p, origin, (36, 36, 36))
         y = head(torch.from_numpy(f[None]))[0, :, 2:34, 2:34, 2:34].numpy()
         extent = tuple(min(32, n - a) for n, a in zip(GRID2, local))
         slices = tuple(slice(0, n) for n in extent)
-        return select(y[0::2][(..., *slices)], y[1::2][(..., *slices)])
+        # Cores never overlap. Finish each copy here so futures retain no arrays.
+        m[(..., *dst)], j[(..., *dst)], b[(..., *dst)] = select(
+            y[0::2][(..., *slices)], y[1::2][(..., *slices)]
+        )
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        jobs = []
+    workers = 6
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = deque()
         for local in itertools.product(*(range(0, n, 32) for n in GRID2)):
             dst = tuple(slice(a, a + 32) for a in local)
             if target[dst].any():
-                jobs.append((dst, pool.submit(tile, local)))
-        for dst, job in jobs:
-            m[(..., *dst)], j[(..., *dst)], b[(..., *dst)] = job.result()
+                if len(pending) == workers:
+                    pending.popleft().result()
+                pending.append(pool.submit(tile, local, dst))
+        while pending:
+            pending.popleft().result()
     return tuple(np.ascontiguousarray(a[:, target]) for a in (m, j, b))
 
 
@@ -198,8 +205,9 @@ class Context:
                 np.stack([x % 2 for x in coords]),
                 inside[None],
                 passes,
-            )
-        ).astype(np.float32)
+            ),
+            dtype=np.float32,
+        )
         features[:, ~inside] = 0
         need(features.shape == (113, *shape), "113-channel order")
         return features

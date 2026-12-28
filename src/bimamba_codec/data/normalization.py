@@ -1,4 +1,4 @@
-"""Exact reversible q99.5 scale-only normalization for complete examinations."""
+"""Store q99.5 scales bit for bit in FP32. Division and multiplication round in FP32."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ NORMALIZATION_QUANTILE = 0.995
 MINIMUM_VALID_SCALE = 1.0e-8
 SCALE_DTYPE = np.dtype("<f4")
 Float32Array = npt.NDArray[np.float32]
+ModalitiesXYZ = tuple[npt.ArrayLike, npt.ArrayLike, npt.ArrayLike, npt.ArrayLike]
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,11 +135,9 @@ def _scale_for_modality(source: Float32Array, role: Role) -> np.float32:
     return np.float32(scale32)
 
 
-def normalize_modalities_xyz(
-    modalities_xyz: tuple[npt.ArrayLike, npt.ArrayLike, npt.ArrayLike, npt.ArrayLike],
-) -> NormalizedModalities:
-    """Normalize four complete XYZ modalities without clipping or centering."""
-
+def _source_and_scales(
+    modalities_xyz: ModalitiesXYZ,
+) -> tuple[tuple[Float32Array, ...], tuple[int, int, int], tuple[np.float32, ...]]:
     source = tuple(
         _source_array(array, role)
         for array, role in zip(modalities_xyz, MODALITY_ORDER, strict=True)
@@ -149,7 +148,22 @@ def normalize_modalities_xyz(
     scale_values = tuple(
         _scale_for_modality(array, role) for array, role in zip(source, MODALITY_ORDER, strict=True)
     )
-    normalized = tuple(normalize_with_scale(array, scale) for array, scale in zip(source, scale_values, strict=True))
+    return source, shape, scale_values
+
+
+def modality_scales_xyz(modalities_xyz: ModalitiesXYZ) -> Float32Array:
+    """Validate all four modalities and return only their ordered FP32 scales."""
+    _, _, scale_values = _source_and_scales(modalities_xyz)
+    return np.asarray(scale_values, dtype=SCALE_DTYPE)
+
+
+def normalize_modalities_xyz(modalities_xyz: ModalitiesXYZ) -> NormalizedModalities:
+    """Normalize four complete XYZ modalities without clipping or centering."""
+    source, shape, scale_values = _source_and_scales(modalities_xyz)
+    normalized = tuple(
+        normalize_with_scale(array, scale)
+        for array, scale in zip(source, scale_values, strict=True)
+    )
     return assemble_normalized(shape, scale_values, normalized)
 
 

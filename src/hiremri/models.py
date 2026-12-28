@@ -21,13 +21,16 @@ from .profiles import Codebook
 
 
 def configure():
-    """Configure a dedicated inference process before launching any CUDA operation."""
+    """Qualify and return the indexed, process-visible device for this call."""
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     need(
-        torch.__version__ == "2.11.0+cu130"
-        and torch.cuda.is_available()
-        and torch.cuda.get_device_name(0) == "NVIDIA L4",
+        torch.__version__ == "2.11.0+cu130" and torch.cuda.is_available(),
         "Use the locked PyTorch 2.11.0+cu130 environment on an NVIDIA L4",
+    )
+    device = torch.device("cuda", torch.cuda.current_device())
+    need(
+        torch.cuda.get_device_name(device) == "NVIDIA L4",
+        "Select an NVIDIA L4 as the active CUDA device",
     )
     need(
         torch.backends.cpu.get_cpu_capability() == "AVX512",
@@ -48,6 +51,7 @@ def configure():
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.mkldnn.enabled = False
+    return device
 
 
 def _cpu_conv(x, conv):
@@ -159,7 +163,7 @@ def _load(module, state):
     return module.eval().requires_grad_(False)
 
 
-def load_models(folder, *, analysis=False, device="cuda"):
+def load_models(folder, *, device, analysis=False):
     raw = verified(folder)
     state = load(raw[MODEL])
     need(
@@ -232,7 +236,7 @@ def z_indexes():
     ).copy()
 
 
-def synthesize_base(models, streams, trace):
+def synthesize_base(models, streams, trace, device):
     """The producer also consumes both coded streams before constructing residuals."""
     z = models.z_tables.decode(streams["z.rans"], streams["z.tail"], z_indexes())
     mean, rows = parameters(models, z)
@@ -240,22 +244,24 @@ def synthesize_base(models, streams, trace):
     y = models.y_tables.decode(streams["y.rans"], streams["y.tail"], rows)
     trace.update(z=digest(z), y=digest(y), y_rows=digest(rows))
     yh = mean + torch.from_numpy(y).float()
-    b0 = models.parent.g_s(yh.cuda())[0].cpu().numpy()
+    b0 = models.parent.g_s(yh.to(device))[0].cpu().numpy()
     need(b0.shape == (4, *PADDED) and np.isfinite(b0).all(), "Base reconstruction")
     trace["B0"] = digest(b0)
     return b0
 
 
-def first_correction(b0, q4, profile, decoder, mask):
+def first_correction(b0, q4, profile, decoder, mask, device):
     correction = decoder.decode_correction(
-        torch.from_numpy(profile.decode(q4[None])).cuda()
+        torch.from_numpy(profile.decode(q4[None])).to(device)
     )
-    value = (torch.from_numpy(b0).unsqueeze(0).cuda() + correction)[0].cpu().numpy()
+    base = torch.from_numpy(b0).unsqueeze(0).to(device)
+    value = (base + correction)[0].cpu().numpy()
     return supported(crop(value), mask)
 
 
-def final_correction(b1, q, profile, decoder, mask):
-    value = decoder(torch.from_numpy(profile.decode(q[None])).cuda())[0].cpu().numpy()
+def final_correction(b1, q, profile, decoder, mask, device):
+    latent = torch.from_numpy(profile.decode(q[None])).to(device)
+    value = decoder(latent)[0].cpu().numpy()
     return supported(crop(np.add(pad(b1), value, dtype=np.float32)), mask)
 
 

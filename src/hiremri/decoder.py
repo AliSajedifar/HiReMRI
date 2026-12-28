@@ -10,6 +10,7 @@ from .common import DHW, PAD, digest, need
 from .context import context, required_latents
 from .native import mask_decode
 from .profiles import quantizers
+from .receipts import receipt
 from .side2 import decode_symbols, populations
 from .side4_decode import decode_frames
 from .volumes import export, writable
@@ -46,22 +47,22 @@ def decode_exam(stream, folder, output):
         "implicit_zeros": digest(ctx.zeros),
     }
 
-    models.configure()
-    torch.cuda.reset_peak_memory_stats()
-    graph.parent.g_s.cuda()
-    graph.side4.cuda()
-    graph.side2.cuda()
-    b0 = models.synthesize_base(graph, parsed.native, trace)
+    device = models.configure()
+    torch.cuda.reset_peak_memory_stats(device)
+    graph.parent.g_s.to(device)
+    graph.side4.to(device)
+    graph.side2.to(device)
+    b0 = models.synthesize_base(graph, parsed.native, trace, device)
     del graph.parent
     torch.cuda.empty_cache()
-    first = models.first_correction(b0, q4, profile4, graph.side4, mask)
+    first = models.first_correction(b0, q4, profile4, graph.side4, mask, device)
     trace["B1"] = digest(first)
     del b0, graph.side4
     torch.cuda.empty_cache()
     q = decode_symbols(
         ctx, parsed.groups, parsed.offsets, graph.head, graph.book, trace
     )
-    image = models.final_correction(first, q, profile, graph.side2, mask)
+    image = models.final_correction(first, q, profile, graph.side2, mask, device)
     restored = models.restore(image, parsed.scales)
     trace.update(normalized=digest(image), restored=digest(restored))
     checks = transport.commitments(trace)
@@ -75,9 +76,8 @@ def decode_exam(stream, folder, output):
     )
     hashes = export(output, restored, parsed.records)
     return {
-        **parsed.report,
+        **receipt(parsed.report, parsed.records, hashes),
         "trace": trace,
-        "voxels": hashes,
         "seconds": time.perf_counter() - start,
-        "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
+        "peak_cuda_bytes": torch.cuda.max_memory_allocated(device),
     }

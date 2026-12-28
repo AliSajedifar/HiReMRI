@@ -8,6 +8,7 @@ dist/
 .ipynb_checkpoints/
 weights/
 demo/
+/local/
 *.hrm
 *.nii
 *.nii.gz

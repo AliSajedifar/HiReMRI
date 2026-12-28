@@ -1,6 +1,8 @@
 """Restricted, explicit NIfTI-1 adapter. No identifiers or text fields in streams."""
 
 import gzip
+import re
+import stat
 import tempfile
 from pathlib import Path
 
@@ -9,7 +11,8 @@ import numpy as np
 
 from bimamba_codec.data.normalization import normalize_modalities_xyz
 
-from .common import DHW, ROLES, XYZ, canonical, digest, need
+from .common import DHW, ROLES, XYZ, PC96Error, canonical, file_identity, need
+from .receipts import voxel_hashes
 
 # Save the actual FP32 header fields instead of refitting quaternions on export.
 _FIELDS = (
@@ -40,6 +43,8 @@ def geometry(header):
 def _header(record):
     need(
         type(record) is dict
+        and {"qform_code", "sform_code", "xyzt_units", "spatial_f32le_hex"}
+        <= record.keys()
         and all(
             type(record[k]) is int and record[k] in range(6)
             for k in ("qform_code", "sform_code")
@@ -53,7 +58,10 @@ def _header(record):
         "Expected NIfTI millimetres and valid units",
     )
     encoded = record["spatial_f32le_hex"]
-    need(type(encoded) is str and len(encoded) == 176, "Invalid spatial field length")
+    need(
+        type(encoded) is str and re.fullmatch("[0-9a-f]{176}", encoded),
+        "Invalid NIfTI spatial field encoding",
+    )
     values = np.frombuffer(bytes.fromhex(encoded), "<f4")
     need(
         len(values) == 22
@@ -75,8 +83,12 @@ def _header(record):
         h[name] = values[i : i + n].reshape(h[name].shape)
         i += n
     need(canonical(geometry(h)) == canonical(record), "Unexpected spatial fields")
-    for get in (h.get_qform, h.get_sform):
-        affine, code = get(coded=True)
+    for name, get in (("qform", h.get_qform), ("sform", h.get_sform)):
+        try:
+            affine, code = get(coded=True)
+        except ValueError as error:
+            # A finite quaternion can still be outside the unit sphere.
+            raise PC96Error(f"Invalid coded NIfTI {name}") from error
         if code:
             need(
                 np.isfinite(affine).all()
@@ -91,67 +103,103 @@ def headers(records):
         type(records) is list and len(records) == 4,
         "Expected four NIfTI spatial records",
     )
-    result = [_header(record) for record in records]
+    result = []
+    for role, record in zip(ROLES, records, strict=True):
+        try:
+            result.append(_header(record))
+        except PC96Error as error:
+            raise PC96Error(f"Spatial record for {role}: {error}") from error
     first = result[0]
-    for h in result[1:]:
+    for role, h in zip(ROLES[1:], result[1:], strict=True):
         need(
             np.allclose(first.get_best_affine(), h.get_best_affine(), rtol=0, atol=1e-5)
             and np.allclose(first.get_zooms(), h.get_zooms(), rtol=0, atol=1e-6),
-            "Co-registered inputs on the same millimetre grid are required",
+            f"Expected {role} on the same co-registered millimetre grid as t1n",
         )
     return result
 
 
-def read_quartet(paths):
-    paths = [Path(p) for p in paths]
+def _read_volume(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as f:
+        raw = nib.Nifti1Header.from_fileobj(f, check=False)
     need(
-        len(paths) == 4
-        and all(p.is_file() and p.name.endswith((".nii", ".nii.gz")) for p in paths),
-        "Expected t1n, t1c, t2w, t2f single-file NIfTI-1 paths",
+        raw["magic"] == b"n+1"
+        and int(raw["sizeof_hdr"]) == 348
+        and raw.get_data_shape() == XYZ
+        and raw.get_data_dtype().kind in "iuf",
+        "Expected a real, three-dimensional 240 x 240 x 155 NIfTI-1 image",
     )
+    slope, intercept = float(raw["scl_slope"]), float(raw["scl_inter"])
     need(
-        len({(p.stat().st_dev, p.stat().st_ino) for p in paths}) == 4,
-        "Use four distinct NIfTI files",
+        slope == 0
+        or np.isnan(slope)
+        or (np.isfinite(slope) and np.isfinite(intercept)),
+        "Invalid NIfTI intensity scaling",
     )
+    record = geometry(raw)
+    h = _header(record)
+    obj = nib.load(str(path))
+    need(
+        type(obj) is nib.Nifti1Image
+        and obj.shape == XYZ
+        and geometry(obj.header) == record
+        and np.array_equal(obj.affine, h.get_best_affine()),
+        "Ambiguous or repaired NIfTI geometry",
+    )
+    volume = np.asarray(obj.dataobj, dtype="<f4", order="C")
+    need(np.isfinite(volume).all(), "Nonfinite effective FP32 input")
+    return volume, record
+
+
+def identify_quartet(paths, label):
+    """Map physical identities to files in the codec's contrast order."""
+    paths = tuple(Path(p) for p in paths)
+    need(len(paths) == len(ROLES), f"Expected four {label} NIfTI files")
+    identities = {}
+    for role, path in zip(ROLES, paths, strict=True):
+        try:
+            info = path.stat()  # Follow symlinks, including directory aliases.
+        except (OSError, ValueError) as error:
+            raise PC96Error(f"Cannot access {label} {role}") from error
+        need(
+            stat.S_ISREG(info.st_mode) and path.name.endswith((".nii", ".nii.gz")),
+            f"Expected a single .nii or .nii.gz file for {label} {role}",
+        )
+        key = file_identity(info)
+        need(key not in identities, f"Use a distinct file for {label} {role}")
+        identities[key] = (role, path)
+    return identities
+
+
+def read_identified(files, label, *, expected=None):
+    """Read an identified quartet, optionally requiring exact per-role geometry."""
     records, arrays = [], []
-    for path in paths:
-        opener = gzip.open if path.suffix == ".gz" else open
-        with opener(path, "rb") as f:
-            raw = nib.Nifti1Header.from_fileobj(f, check=False)
-        need(
-            raw["magic"] == b"n+1"
-            and int(raw["sizeof_hdr"]) == 348
-            and raw.get_data_shape() == XYZ
-            and raw.get_data_dtype().kind in "iuf",
-            "Expected a real, three-dimensional 240 x 240 x 155 NIfTI-1 image",
-        )
-        slope, intercept = float(raw["scl_slope"]), float(raw["scl_inter"])
-        need(
-            slope == 0
-            or np.isnan(slope)
-            or (np.isfinite(slope) and np.isfinite(intercept)),
-            "Invalid NIfTI intensity scaling",
-        )
-        record = geometry(raw)
-        h = _header(record)
-        obj = nib.load(str(path))
-        need(
-            type(obj) is nib.Nifti1Image
-            and obj.shape == XYZ
-            and geometry(obj.header) == record
-            and np.array_equal(obj.affine, h.get_best_affine()),
-            "Ambiguous or repaired NIfTI geometry",
-        )
-        volume = np.asarray(obj.dataobj, dtype="<f4", order="C")
-        need(np.isfinite(volume).all(), "Nonfinite effective FP32 input")
+    for index, (role, path) in enumerate(files.values()):
+        try:
+            volume, record = _read_volume(path)
+        except PC96Error as error:
+            raise PC96Error(f"{label} {role}: {error}") from error
+        except Exception as error:
+            raise PC96Error(f"Cannot read {label} {role} as NIfTI-1") from error
+        if expected is not None:
+            need(
+                record == expected[index],
+                f"Restored geometry differs from the source for {role}",
+            )
         records.append(record)
         arrays.append(volume)
     headers(records)
     return tuple(arrays), records
 
 
+def read_quartet(paths, *, label="source"):
+    return read_identified(identify_quartet(paths, label), label)
+
+
 def prepare(paths):
     volumes, records = read_quartet(paths)
+    source_voxels = voxel_hashes(volumes)
     norm = normalize_modalities_xyz(volumes)
     mask = np.logical_or.reduce([v != 0 for v in volumes])
     source = np.stack([v.transpose(2, 1, 0) for v in norm.modalities_xyz])
@@ -162,6 +210,7 @@ def prepare(paths):
         np.ascontiguousarray(mask.transpose(2, 1, 0)),
         scales,
         records,
+        source_voxels,
     )
 
 
@@ -194,7 +243,7 @@ def export(folder, restored, records):
             image.header.set_slope_inter(1.0, 0.0)
             nib.save(image, str(path))
             paths.append(path)
-        arrays, actual = read_quartet(paths)
+        arrays, actual = read_quartet(paths, label="restored")
         need(
             actual == records
             and all(
@@ -205,4 +254,4 @@ def export(folder, restored, records):
         )
         writable(folder)
         dest.rename(folder)
-    return {role: digest(a) for role, a in zip(ROLES, arrays, strict=True)}
+    return voxel_hashes(arrays)
