@@ -1,4 +1,4 @@
-"""Encoder-only last-pass refinement. All decisions use initialized symbol contexts."""
+"""Encoder-only last-pass refinement at every supported factor using fixed contexts."""
 
 import math
 
@@ -141,7 +141,8 @@ def refine(q, target, decisions, freq, profile, decoder, source, first, mask, *,
                 dtype=np.float64
             )
         )
-        bits = math.fsum(_information(q[8:, target], m, j, b, freq).ravel().tolist())
+        # One reduction over the same C-order FP64 costs, before and after the sweep.
+        bits = math.fsum(_information(q[8:, target], m, j, b, freq).flat)
         need(math.isfinite(sse + ETA * bits), "Nonfinite LP10 objective")
         return sse + ETA * bits, image, sse, bits
 

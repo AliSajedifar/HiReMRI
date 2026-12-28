@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import convolve1d
 
-from bimamba_codec.data.normalization import normalize_modalities_xyz
+from bimamba_codec.data.normalization import modality_scales_xyz
 from bimamba_codec.data.types import DataFoundationError
 
 from .common import FACTORS, ROLES, SCALARS, XYZ, PC96Error, need
@@ -106,7 +106,7 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
             source=sources,
             restored=reopened,
         )
-    scales = np.asarray(normalize_modalities_xyz(original).metadata.scales, dtype="<f4")
+    scales = modality_scales_xyz(original)
     union = np.logical_or.reduce([v != 0 for v in original])
     mask = np.ascontiguousarray(union.transpose(2, 1, 0))
     channels = {
