@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import FACTORS, ROLES, PC96Error, canonical, digest, need, sha
+from .common import FACTORS, OFFSET_POLICIES, ROLES, PC96Error, canonical, digest, need, sha
 
 SCHEMA = "hiremri.pc96.result.v1"
 
@@ -94,10 +94,51 @@ def _check_voxels(actual, expected, label):
         )
 
 
+def _selection(encoder, receiver):
+    """Only the producer can declare its policy. Both parties see the chosen offsets."""
+    policy = encoder.get("offset_policy")
+    if "offset_policy" in encoder:
+        need(
+            type(policy) is str and policy in OFFSET_POLICIES,
+            "Invalid offset_policy in the encoder record",
+        )
+    choice = encoder.get("offset_choice")
+    if "offset_choice" in encoder:
+        need(
+            type(choice) is str and choice in ("zero", "adjusted"),
+            "Invalid offset_choice in the encoder record",
+        )
+
+    offsets = None
+    for label, record in (
+        ("encoder record", encoder),
+        ("encoder trace", encoder.get("trace")),
+        ("receiver record", receiver),
+    ):
+        if type(record) is not dict or "offsets" not in record:
+            continue
+        values = record["offsets"]
+        need(
+            type(values) is list
+            and len(values) == 32
+            and all(type(d) is int and -112 <= d <= 112 for d in values),
+            f"Expected 32 integer offsets from -112 to 112 in the {label}",
+        )
+        need(offsets is None or offsets == values, f"Offsets differ in the {label}")
+        offsets = values
+    if offsets is not None and choice is not None:
+        need(
+            choice == ("adjusted" if any(offsets) else "zero"),
+            "Encoder offset_choice disagrees with the recorded offsets",
+        )
+    return policy, choice
+
+
 def match(encoder, receiver, *, size, checksum, spatial, source, restored):
-    """Return a common factor only after both results match the reopened evidence."""
+    """Return the common factor and optional producer declarations after matching."""
     geometry = sha(canonical(spatial))
     factors = []
+    records = []
     for producer, value in (("encoder", encoder), ("receiver", receiver)):
         label = f"{producer} record"
         record = value if type(value) is dict else read_json(value, label)
@@ -133,5 +174,6 @@ def match(encoder, receiver, *, size, checksum, spatial, source, restored):
         else:
             need("source_voxels" not in record, "Unexpected source in receiver record")
         _check_voxels(record.get("voxels"), restored, f"{producer} reconstruction")
+        records.append(record)
     need(factors[0] == factors[1], "Encoder and receiver factors differ")
-    return factors[0]
+    return factors[0], *_selection(*records)

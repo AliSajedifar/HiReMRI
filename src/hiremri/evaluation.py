@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +11,7 @@ from scipy.ndimage import convolve1d
 from bimamba_codec.data.normalization import modality_scales_xyz
 from bimamba_codec.data.types import DataFoundationError
 
-from .common import FACTORS, ROLES, SCALARS, XYZ, PC96Error, need
+from .common import FACTORS, OFFSET_POLICIES, ROLES, SCALARS, XYZ, PC96Error, need
 from .receipts import match, read_json, stream_identity, voxel_hashes
 from .volumes import read_pair
 
@@ -87,9 +87,9 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
     size, checksum = stream_identity(Path(stream))
     original, recon, spatial, inputs, outputs = read_pair(paths, Path(restored))
     sources, reopened = voxel_hashes(original), voxel_hashes(recon)
-    factor = None
+    factor = policy = choice = None
     if encoder_record is not None:
-        factor = match(
+        factor, policy, choice = match(
             encoder_record,
             receiver_record,
             size=size,
@@ -108,6 +108,8 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
     result = {
         "pairing": "standalone" if factor is None else "matched",
         "factor": factor,
+        "offset_policy": policy,
+        "offset_choice": choice,
         "shape_xyz": list(XYZ),
         "support_voxels": int(mask.sum()),
         "complete_bytes": size,
@@ -132,6 +134,7 @@ def _group_visits(rows):
     need(len(rows) > 0, "Empty evaluation")
     grouped = defaultdict(list)
     streams, sources = set(), {}
+    policies = Counter()
     pairing = rows[0][1].get("pairing", "standalone")
     factor = rows[0][1].get("factor")
     for index, (person, metrics) in enumerate(rows, 1):
@@ -150,6 +153,12 @@ def _group_visits(rows):
         )
         need(state == pairing, f"{label}: separate standalone and matched visits")
         need(current == factor, f"{label}: use one factor per matched aggregate")
+        policy = metrics.get("offset_policy")
+        need(
+            policy is None or (state == "matched" and policy in OFFSET_POLICIES),
+            f"{label}: invalid offset policy for this pairing mode",
+        )
+        policies[policy if policy is not None else "unknown"] += 1
         channels = metrics["channels"]
         need(set(channels) == set(ROLES), f"{label}: expected four contrasts")
         checksum = metrics.get("stream_sha256")
@@ -185,16 +194,24 @@ def _group_visits(rows):
                 )
             sources[quartet] = person
         grouped[person].append(metrics)
-    return grouped, pairing, factor
+    return grouped, pairing, factor, policies
+
+
+def _policy_state(counts):
+    if len(set(counts) - {"unknown"}) > 1:
+        return "mixed"
+    return "unknown" if "unknown" in counts else "single"
 
 
 def aggregate(rows):
     """First reduce visits within each person, then give patients equal weight."""
-    grouped, pairing, factor = _group_visits(rows)
+    grouped, pairing, factor, policies = _group_visits(rows)
     size = sum(x["complete_bytes"] for _, x in rows)
     result = {
         "pairing": pairing,
         "factor": factor,
+        "offset_policy_state": _policy_state(policies),
+        "offset_policy_counts": dict(policies),
         "examinations": len(rows),
         "patients": len(grouped),
         "complete_bytes": size,
