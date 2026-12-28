@@ -13,7 +13,7 @@ from bimamba_codec.data.types import DataFoundationError
 
 from .common import FACTORS, OFFSET_POLICIES, ROLES, SCALARS, XYZ, PC96Error, need
 from .receipts import match, read_json, stream_identity, voxel_hashes
-from .volumes import read_pair
+from .volumes import identify_quartet, read_identified
 
 
 def _mean(values):
@@ -73,19 +73,47 @@ def _channel(a, b, scale, mask, source_hash, restored_hash):
     }
 
 
+class _FileUses:
+    """Keep only physical identities and diagnostic locations across examinations."""
+
+    def __init__(self):
+        self.files = {}
+        self.outputs = {}
+
+    def claim(self, key, kind, index, role=None):
+        name = f"{kind} {role}" if role else kind
+        previous, label, row = self.files.setdefault(key, (kind, name, index))
+        if previous != kind or (kind == "stream" and row != index):
+            where = f" in examination {row}" if row != index else ""
+            raise PC96Error(f"{name} shares a file with {label}{where}")
+
+    def images(self, paths, restored, index):
+        inputs = identify_quartet(paths, "source")
+        for key, (role, _) in inputs.items():
+            self.claim(key, "source", index, role)
+        outputs = identify_quartet([restored / (r + ".nii.gz") for r in ROLES], "restored")
+        for key, (role, _) in outputs.items():
+            self.claim(key, "restored", index, role)
+        first = self.outputs.setdefault(frozenset(outputs), index)
+        need(first == index, f"Repeated physical output quartet from examination {first}")
+        return inputs, outputs
+
+
 def score(paths, restored, stream, *, encoder_record=None, receiver_record=None):
     """Measure files alone or supply both results as dictionaries or JSON paths."""
-    result, _, _ = _measure(paths, restored, stream, encoder_record, receiver_record)
-    return result
+    return _measure(paths, restored, stream, encoder_record, receiver_record, _FileUses(), 1)
 
 
-def _measure(paths, restored, stream, encoder_record, receiver_record):
+def _measure(paths, restored, stream, encoder_record, receiver_record, files, index):
     need(
         (encoder_record is None) == (receiver_record is None),
         "Supply both encoder_record and receiver_record, or neither",
     )
-    size, checksum = stream_identity(Path(stream))
-    original, recon, spatial, inputs, outputs = read_pair(paths, Path(restored))
+    size, checksum, key = stream_identity(Path(stream))
+    files.claim(key, "stream", index)
+    inputs, outputs = files.images(paths, Path(restored), index)
+    original, spatial = read_identified(inputs, "source")
+    recon, _ = read_identified(outputs, "restored", expected=spatial)
     sources, reopened = voxel_hashes(original), voxel_hashes(recon)
     factor = policy = choice = None
     if encoder_record is not None:
@@ -122,7 +150,7 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
         result[domain] = _summary(
             *[_mean([x[domain][k] for x in channels.values()]) for k in ("mse", "ssim")]
         )
-    return result, inputs, outputs
+    return result
 
 
 def _patient(value):
@@ -241,7 +269,7 @@ def aggregate(rows):
     return result
 
 
-def _visit(root, entry):
+def _visit(root, entry, files, index):
     paths = (*ROLES, "stream", "restored")
     records = ("encoder_record", "receiver_record")
     need(
@@ -264,6 +292,8 @@ def _visit(root, entry):
         root / entry["stream"],
         root / entry["encoder_record"] if "encoder_record" in entry else None,
         root / entry["receiver_record"] if "receiver_record" in entry else None,
+        files,
+        index,
     )
 
 
@@ -278,19 +308,10 @@ def evaluate(manifest):
         "Expected a JSON examinations array",
     )
     rows = []
-    sources, restored = set(), set()
-    quartets = set()
+    files = _FileUses()
     for index, entry in enumerate(obj["examinations"], 1):
         try:
-            metrics, inputs, outputs = _visit(manifest.parent, entry)
-            need(
-                sources.isdisjoint(outputs) and restored.isdisjoint(inputs),
-                "A source file is also used as a restoration in another row",
-            )
-            need(outputs not in quartets, "Repeated physical output quartet")
-            sources.update(inputs)
-            restored.update(outputs)
-            quartets.add(outputs)
+            metrics = _visit(manifest.parent, entry, files, index)
         except (PC96Error, DataFoundationError) as error:
             raise PC96Error(f"Examination {index}: {error}") from error
         rows.append((entry["patient"], metrics))

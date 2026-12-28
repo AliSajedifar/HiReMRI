@@ -2,11 +2,23 @@
 
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 
 import numpy as np
 
-from .common import FACTORS, OFFSET_POLICIES, ROLES, PC96Error, canonical, digest, need, sha
+from .common import (
+    FACTORS,
+    OFFSET_POLICIES,
+    ROLES,
+    PC96Error,
+    canonical,
+    digest,
+    file_identity,
+    need,
+    sha,
+)
 
 SCHEMA = "hiremri.pc96.result.v1"
 
@@ -67,19 +79,21 @@ def read_json(path, label):
 
 
 def stream_identity(path):
-    """Count and hash the same bytes, including any allocation prefix."""
+    """Identify, count and hash one open file, including any allocation prefix."""
     checksum = hashlib.sha256()
     size = 0
     try:
         need(path.is_file(), "Expected a regular stream file")
         with path.open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            need(stat.S_ISREG(info.st_mode), "Expected a regular stream file")
             while block := stream.read(1024 * 1024):
                 checksum.update(block)
                 size += len(block)
     except OSError as error:
         raise PC96Error("Cannot read the complete stream") from error
     need(size > 0, "A nonempty stream is required for rate")
-    return size, checksum.hexdigest()
+    return size, checksum.hexdigest(), file_identity(info)
 
 
 def _check_voxels(actual, expected, label):

@@ -10,7 +10,7 @@ import numpy as np
 
 from bimamba_codec.data.normalization import normalize_modalities_xyz
 
-from .common import DHW, ROLES, XYZ, PC96Error, canonical, need
+from .common import DHW, ROLES, XYZ, PC96Error, canonical, file_identity, need
 from .receipts import voxel_hashes
 
 # Save the actual FP32 header fields instead of refitting quaternions on export.
@@ -137,7 +137,7 @@ def _read_volume(path):
     return volume, record
 
 
-def _identify(paths, label):
+def identify_quartet(paths, label):
     """Map physical identities to files in the codec's contrast order."""
     paths = tuple(Path(p) for p in paths)
     need(len(paths) == len(ROLES), f"Expected four {label} NIfTI files")
@@ -151,21 +151,27 @@ def _identify(paths, label):
             stat.S_ISREG(info.st_mode) and path.name.endswith((".nii", ".nii.gz")),
             f"Expected a single .nii or .nii.gz file for {label} {role}",
         )
-        key = (info.st_dev, info.st_ino)
+        key = file_identity(info)
         need(key not in identities, f"Use a distinct file for {label} {role}")
         identities[key] = (role, path)
     return identities
 
 
-def _read_files(files, label):
+def read_identified(files, label, *, expected=None):
+    """Read an identified quartet, optionally requiring exact per-role geometry."""
     records, arrays = [], []
-    for role, path in files.values():
+    for index, (role, path) in enumerate(files.values()):
         try:
             volume, record = _read_volume(path)
         except PC96Error as error:
             raise PC96Error(f"{label} {role}: {error}") from error
         except Exception as error:
             raise PC96Error(f"Cannot read {label} {role} as NIfTI-1") from error
+        if expected is not None:
+            need(
+                record == expected[index],
+                f"Restored geometry differs from the source for {role}",
+            )
         records.append(record)
         arrays.append(volume)
     headers(records)
@@ -173,22 +179,7 @@ def _read_files(files, label):
 
 
 def read_quartet(paths, *, label="source"):
-    return _read_files(_identify(paths, label), label)
-
-
-def read_pair(paths, restored):
-    """Reject any file shared across roles or sets before reading image data."""
-    inputs = _identify(paths, "source")
-    outputs = _identify([restored / (r + ".nii.gz") for r in ROLES], "restored")
-    for key, (role, _) in outputs.items():
-        if key in inputs:
-            source_role, _ = inputs[key]
-            raise PC96Error(f"Restored {role} shares a file with source {source_role}")
-    original, spatial = _read_files(inputs, "source")
-    recon, actual = _read_files(outputs, "restored")
-    for role, src, dst in zip(ROLES, spatial, actual, strict=True):
-        need(src == dst, f"Restored geometry differs from the source for {role}")
-    return original, recon, spatial, frozenset(inputs), frozenset(outputs)
+    return read_identified(identify_quartet(paths, label), label)
 
 
 def prepare(paths):

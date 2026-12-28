@@ -37,6 +37,11 @@ def need(ok, message):
         raise PC96Error(message)
 
 
+def file_identity(info):
+    """Compare a path stat and an open file stat across aliases and hard links."""
+    return info.st_dev, info.st_ino
+
+
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
