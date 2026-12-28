@@ -83,8 +83,12 @@ def _header(record):
         h[name] = values[i : i + n].reshape(h[name].shape)
         i += n
     need(canonical(geometry(h)) == canonical(record), "Unexpected spatial fields")
-    for get in (h.get_qform, h.get_sform):
-        affine, code = get(coded=True)
+    for name, get in (("qform", h.get_qform), ("sform", h.get_sform)):
+        try:
+            affine, code = get(coded=True)
+        except ValueError as error:
+            # A finite quaternion can still be outside the unit sphere.
+            raise PC96Error(f"Invalid coded NIfTI {name}") from error
         if code:
             need(
                 np.isfinite(affine).all()
@@ -99,7 +103,12 @@ def headers(records):
         type(records) is list and len(records) == 4,
         "Expected four NIfTI spatial records",
     )
-    result = [_header(record) for record in records]
+    result = []
+    for role, record in zip(ROLES, records, strict=True):
+        try:
+            result.append(_header(record))
+        except PC96Error as error:
+            raise PC96Error(f"Spatial record for {role}: {error}") from error
     first = result[0]
     for role, h in zip(ROLES[1:], result[1:], strict=True):
         need(
