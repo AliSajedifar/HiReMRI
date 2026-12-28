@@ -10,6 +10,7 @@ from .common import DHW, PAD, digest, need
 from .context import context, required_latents
 from .native import mask_decode
 from .profiles import quantizers
+from .receipts import receipt
 from .side2 import decode_symbols, populations
 from .side4_decode import decode_frames
 from .volumes import export, writable
@@ -75,9 +76,8 @@ def decode_exam(stream, folder, output):
     )
     hashes = export(output, restored, parsed.records)
     return {
-        **parsed.report,
+        **receipt(parsed.report, parsed.records, hashes),
         "trace": trace,
-        "voxels": hashes,
         "seconds": time.perf_counter() - start,
         "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
     }

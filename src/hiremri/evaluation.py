@@ -1,16 +1,18 @@
 """Reopen native files for independent distortion and complete-byte rate measurement."""
 
-import hashlib
-import json
 import math
+import re
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import convolve1d
 
 from bimamba_codec.data.normalization import normalize_modalities_xyz
+from bimamba_codec.data.types import DataFoundationError
 
-from .common import ROLES, SCALARS, XYZ, digest, need
+from .common import FACTORS, ROLES, SCALARS, XYZ, PC96Error, need
+from .receipts import match, read_json, stream_identity, voxel_hashes
 from .volumes import read_quartet
 
 
@@ -53,7 +55,7 @@ def _ssim(x, y):
     )
 
 
-def _channel(a, b, scale, mask):
+def _channel(a, b, scale, mask, source_hash, restored_hash):
     x, y = [
         np.ascontiguousarray(
             np.divide(v, scale, dtype=np.float32).transpose(2, 1, 0), dtype=np.float64
@@ -64,35 +66,56 @@ def _channel(a, b, scale, mask):
     ssim = _ssim(x, y)
     return {
         "scale": float(scale),
-        "source_f32le_xyz_c_sha256": digest(a),
-        "restored_f32le_xyz_c_sha256": digest(b),
+        "source_f32le_xyz_c_sha256": source_hash,
+        "restored_f32le_xyz_c_sha256": restored_hash,
         "full": _summary(float(mse.mean()), float(ssim.mean())),
         "support": _summary(float(mse[mask].mean()), float(ssim[mask].mean())),
     }
 
 
-def score(paths, restored, stream):
+def score(paths, restored, stream, *, encoder_record=None, receiver_record=None):
+    """Measure files alone or supply both results as dictionaries or JSON paths."""
+    result, _, _ = _measure(paths, restored, stream, encoder_record, receiver_record)
+    return result
+
+
+def _measure(paths, restored, stream, encoder_record, receiver_record):
     need(
-        stream.is_file() and stream.stat().st_size > 0,
-        "A complete file is required for rate",
+        (encoder_record is None) == (receiver_record is None),
+        "Supply both encoder_record and receiver_record, or neither",
     )
-    size = stream.stat().st_size
-    with stream.open("rb") as f:
-        checksum = hashlib.file_digest(f, "sha256").hexdigest()
-    original, source_geometry = read_quartet(paths)
-    recon, output_geometry = read_quartet([restored / (r + ".nii.gz") for r in ROLES])
-    need(
-        source_geometry == output_geometry,
-        "File geometry differs from the original quartet",
+    size, checksum = stream_identity(Path(stream))
+    original, source_geometry, inputs = read_quartet(paths)
+    recon, output_geometry, outputs = read_quartet(
+        [Path(restored) / (r + ".nii.gz") for r in ROLES], label="restored"
     )
+    for key, role in outputs.items():
+        if key in inputs:
+            raise PC96Error(f"Restored {role} shares a file with source {inputs[key]}")
+    for role, src, dst in zip(ROLES, source_geometry, output_geometry, strict=True):
+        need(src == dst, f"Restored geometry differs from the source for {role}")
+    sources, reopened = voxel_hashes(original), voxel_hashes(recon)
+    factor = None
+    if encoder_record is not None:
+        factor = match(
+            encoder_record,
+            receiver_record,
+            size=size,
+            checksum=checksum,
+            spatial=source_geometry,
+            source=sources,
+            restored=reopened,
+        )
     scales = np.asarray(normalize_modalities_xyz(original).metadata.scales, dtype="<f4")
     union = np.logical_or.reduce([v != 0 for v in original])
     mask = np.ascontiguousarray(union.transpose(2, 1, 0))
     channels = {
-        role: _channel(a, b, scale, mask)
+        role: _channel(a, b, scale, mask, sources[role], reopened[role])
         for role, a, b, scale in zip(ROLES, original, recon, scales, strict=True)
     }
     result = {
+        "pairing": "standalone" if factor is None else "matched",
+        "factor": factor,
         "shape_xyz": list(XYZ),
         "support_voxels": int(mask.sum()),
         "complete_bytes": size,
@@ -105,17 +128,76 @@ def score(paths, restored, stream):
         result[domain] = _summary(
             *[_mean([x[domain][k] for x in channels.values()]) for k in ("mse", "ssim")]
         )
-    return result
+    return result, inputs, outputs
+
+
+def _patient(value):
+    return type(value) is str and bool(value) and value == value.strip()
+
+
+def _group_visits(rows):
+    """Keep provenance checks separate from the patient-level estimator."""
+    need(len(rows) > 0, "Empty evaluation")
+    grouped = defaultdict(list)
+    streams, sources = set(), {}
+    pairing = rows[0][1].get("pairing", "standalone")
+    factor = rows[0][1].get("factor")
+    for index, (person, metrics) in enumerate(rows, 1):
+        label = f"Examination {index}"
+        need(_patient(person), f"{label}: expected a nonempty, unpadded patient key")
+        state = metrics.get("pairing", "standalone")
+        current = metrics.get("factor")
+        need(
+            (state == "standalone" and current is None)
+            or (
+                state == "matched"
+                and type(current) in (float, int)
+                and current in FACTORS
+            ),
+            f"{label}: incomplete pairing or invalid factor",
+        )
+        need(state == pairing, f"{label}: separate standalone and matched visits")
+        need(current == factor, f"{label}: use one factor per matched aggregate")
+        channels = metrics["channels"]
+        need(set(channels) == set(ROLES), f"{label}: expected four contrasts")
+        checksum = metrics.get("stream_sha256")
+        field = "source_f32le_xyz_c_sha256"
+        hashes = [channels[r].get(field) for r in ROLES]
+        if state == "matched":
+            evidence = [checksum, *hashes]
+            evidence.extend(channels[r].get("restored_f32le_xyz_c_sha256") for r in ROLES)
+            need(
+                all(type(h) is str and re.fullmatch("[0-9a-f]{64}", h) for h in evidence),
+                f"{label}: incomplete matched measurement",
+            )
+        # Older callers may supply just the numeric metrics for aggregation.
+        if checksum is not None:
+            need(checksum not in streams, f"{label}: repeated stream content")
+            streams.add(checksum)
+        if any(h is not None for h in hashes):
+            need(all(type(h) is str for h in hashes), f"{label}: partial source")
+            # Relabelling the same four inputs cannot create another visit.
+            quartet = tuple(sorted(hashes))
+            if quartet in sources:
+                need(
+                    sources[quartet] == person,
+                    f"{label}: conflicting patient keys for one source",
+                )
+                raise PC96Error(
+                    f"{label}: repeated source quartet, score other rates separately"
+                )
+            sources[quartet] = person
+        grouped[person].append(metrics)
+    return grouped, pairing, factor
 
 
 def aggregate(rows):
     """First reduce visits within each person, then give patients equal weight."""
-    need(len(rows) > 0, "Empty evaluation")
-    grouped = defaultdict(list)
-    for person, metrics in rows:
-        grouped[person].append(metrics)
+    grouped, pairing, factor = _group_visits(rows)
     size = sum(x["complete_bytes"] for _, x in rows)
     result = {
+        "pairing": pairing,
+        "factor": factor,
         "examinations": len(rows),
         "patients": len(grouped),
         "complete_bytes": size,
@@ -145,8 +227,36 @@ def aggregate(rows):
     return result
 
 
+def _visit(root, entry):
+    paths = (*ROLES, "stream", "restored")
+    records = ("encoder_record", "receiver_record")
+    need(
+        type(entry) is dict and entry.keys() <= {"patient", *paths, *records},
+        "Expected patient, stream, restored and all four contrast paths",
+    )
+    need(
+        _patient(entry.get("patient")),
+        "Use a nonempty patient key without outer whitespace",
+    )
+    for field in (*paths, *records):
+        if field in paths or field in entry:
+            need(
+                type(entry.get(field)) is str and entry[field].strip(),
+                f"Missing or invalid {field} path",
+            )
+    return _measure(
+        [root / entry[r] for r in ROLES],
+        root / entry["restored"],
+        root / entry["stream"],
+        root / entry["encoder_record"] if "encoder_record" in entry else None,
+        root / entry["receiver_record"] if "receiver_record" in entry else None,
+    )
+
+
 def evaluate(manifest):
-    obj = json.loads(manifest.read_bytes())
+    """Score one private, manifest-relative cohort with a consistent pairing mode."""
+    manifest = Path(manifest)
+    obj = read_json(manifest, "manifest")
     need(
         type(obj) is dict
         and set(obj) == {"examinations"}
@@ -154,25 +264,20 @@ def evaluate(manifest):
         "Expected a JSON examinations array",
     )
     rows = []
-    used = set()
-    for entry in obj["examinations"]:
-        fields = {"patient", "stream", "restored", *ROLES}
-        need(
-            type(entry) is dict
-            and set(entry) == fields
-            and all(type(v) is str and v.strip() for v in entry.values()),
-            "Invalid visit entry",
-        )
-        root = manifest.parent
-        stream = root / entry["stream"]
-        need(stream.resolve() not in used, "Duplicate stream path")
-        used.add(stream.resolve())
-        rows.append(
-            (
-                entry["patient"],
-                score(
-                    [root / entry[r] for r in ROLES], root / entry["restored"], stream
-                ),
+    sources, restored = set(), set()
+    quartets = set()
+    for index, entry in enumerate(obj["examinations"], 1):
+        try:
+            metrics, inputs, outputs = _visit(manifest.parent, entry)
+            need(
+                sources.isdisjoint(outputs) and restored.isdisjoint(inputs),
+                "A source file is also used as a restoration in another row",
             )
-        )
+            need(frozenset(outputs) not in quartets, "Repeated physical output quartet")
+            sources.update(inputs)
+            restored.update(outputs)
+            quartets.add(frozenset(outputs))
+        except (PC96Error, DataFoundationError) as error:
+            raise PC96Error(f"Examination {index}: {error}") from error
+        rows.append((entry["patient"], metrics))
     return aggregate(rows)

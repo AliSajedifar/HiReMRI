@@ -1,6 +1,7 @@
 """Restricted, explicit NIfTI-1 adapter. No identifiers or text fields in streams."""
 
 import gzip
+import stat
 import tempfile
 from pathlib import Path
 
@@ -9,7 +10,8 @@ import numpy as np
 
 from bimamba_codec.data.normalization import normalize_modalities_xyz
 
-from .common import DHW, ROLES, XYZ, canonical, digest, need
+from .common import DHW, ROLES, XYZ, PC96Error, canonical, need
+from .receipts import voxel_hashes
 
 # Save the actual FP32 header fields instead of refitting quaternions on export.
 _FIELDS = (
@@ -102,56 +104,73 @@ def headers(records):
     return result
 
 
-def read_quartet(paths):
-    paths = [Path(p) for p in paths]
+def _read_volume(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as f:
+        raw = nib.Nifti1Header.from_fileobj(f, check=False)
     need(
-        len(paths) == 4
-        and all(p.is_file() and p.name.endswith((".nii", ".nii.gz")) for p in paths),
-        "Expected t1n, t1c, t2w, t2f single-file NIfTI-1 paths",
+        raw["magic"] == b"n+1"
+        and int(raw["sizeof_hdr"]) == 348
+        and raw.get_data_shape() == XYZ
+        and raw.get_data_dtype().kind in "iuf",
+        "Expected a real, three-dimensional 240 x 240 x 155 NIfTI-1 image",
     )
+    slope, intercept = float(raw["scl_slope"]), float(raw["scl_inter"])
     need(
-        len({(p.stat().st_dev, p.stat().st_ino) for p in paths}) == 4,
-        "Use four distinct NIfTI files",
+        slope == 0
+        or np.isnan(slope)
+        or (np.isfinite(slope) and np.isfinite(intercept)),
+        "Invalid NIfTI intensity scaling",
     )
+    record = geometry(raw)
+    h = _header(record)
+    obj = nib.load(str(path))
+    need(
+        type(obj) is nib.Nifti1Image
+        and obj.shape == XYZ
+        and geometry(obj.header) == record
+        and np.array_equal(obj.affine, h.get_best_affine()),
+        "Ambiguous or repaired NIfTI geometry",
+    )
+    volume = np.asarray(obj.dataobj, dtype="<f4", order="C")
+    need(np.isfinite(volume).all(), "Nonfinite effective FP32 input")
+    return volume, record
+
+
+def read_quartet(paths, *, label="source"):
+    """Return XYZ arrays, ordered geometry and physical file identities by role."""
+    paths = tuple(Path(p) for p in paths)
+    need(len(paths) == len(ROLES), f"Expected four {label} NIfTI files")
+    identities = {}
+    for role, path in zip(ROLES, paths, strict=True):
+        try:
+            info = path.stat()  # Follow symlinks, including directory aliases.
+        except (OSError, ValueError) as error:
+            raise PC96Error(f"Cannot access {label} {role}") from error
+        need(
+            stat.S_ISREG(info.st_mode) and path.name.endswith((".nii", ".nii.gz")),
+            f"Expected a single .nii or .nii.gz file for {label} {role}",
+        )
+        key = (info.st_dev, info.st_ino)
+        need(key not in identities, f"Use a distinct file for {label} {role}")
+        identities[key] = role
     records, arrays = [], []
-    for path in paths:
-        opener = gzip.open if path.suffix == ".gz" else open
-        with opener(path, "rb") as f:
-            raw = nib.Nifti1Header.from_fileobj(f, check=False)
-        need(
-            raw["magic"] == b"n+1"
-            and int(raw["sizeof_hdr"]) == 348
-            and raw.get_data_shape() == XYZ
-            and raw.get_data_dtype().kind in "iuf",
-            "Expected a real, three-dimensional 240 x 240 x 155 NIfTI-1 image",
-        )
-        slope, intercept = float(raw["scl_slope"]), float(raw["scl_inter"])
-        need(
-            slope == 0
-            or np.isnan(slope)
-            or (np.isfinite(slope) and np.isfinite(intercept)),
-            "Invalid NIfTI intensity scaling",
-        )
-        record = geometry(raw)
-        h = _header(record)
-        obj = nib.load(str(path))
-        need(
-            type(obj) is nib.Nifti1Image
-            and obj.shape == XYZ
-            and geometry(obj.header) == record
-            and np.array_equal(obj.affine, h.get_best_affine()),
-            "Ambiguous or repaired NIfTI geometry",
-        )
-        volume = np.asarray(obj.dataobj, dtype="<f4", order="C")
-        need(np.isfinite(volume).all(), "Nonfinite effective FP32 input")
+    for role, path in zip(ROLES, paths, strict=True):
+        try:
+            volume, record = _read_volume(path)
+        except PC96Error as error:
+            raise PC96Error(f"{label} {role}: {error}") from error
+        except Exception as error:
+            raise PC96Error(f"Cannot read {label} {role} as NIfTI-1") from error
         records.append(record)
         arrays.append(volume)
     headers(records)
-    return tuple(arrays), records
+    return tuple(arrays), records, identities
 
 
 def prepare(paths):
-    volumes, records = read_quartet(paths)
+    volumes, records, _ = read_quartet(paths)
+    source_voxels = voxel_hashes(volumes)
     norm = normalize_modalities_xyz(volumes)
     mask = np.logical_or.reduce([v != 0 for v in volumes])
     source = np.stack([v.transpose(2, 1, 0) for v in norm.modalities_xyz])
@@ -162,6 +181,7 @@ def prepare(paths):
         np.ascontiguousarray(mask.transpose(2, 1, 0)),
         scales,
         records,
+        source_voxels,
     )
 
 
@@ -194,7 +214,7 @@ def export(folder, restored, records):
             image.header.set_slope_inter(1.0, 0.0)
             nib.save(image, str(path))
             paths.append(path)
-        arrays, actual = read_quartet(paths)
+        arrays, actual, _ = read_quartet(paths, label="restored")
         need(
             actual == records
             and all(
@@ -205,4 +225,4 @@ def export(folder, restored, records):
         )
         writable(folder)
         dest.rename(folder)
-    return {role: digest(a) for role, a in zip(ROLES, arrays, strict=True)}
+    return voxel_hashes(arrays)

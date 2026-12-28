@@ -8,10 +8,11 @@ import numpy as np
 import torch
 
 from . import models, transport
-from .common import FACTORS, NATIVE_SHAPES, PAD, ROLES, digest, need, pad
+from .common import FACTORS, NATIVE_SHAPES, PAD, digest, need, pad
 from .context import context, required_latents
 from .native import mask_encode
 from .profiles import quantizers
+from .receipts import receipt, voxel_hashes
 from .side2 import populations
 from .side2_encode import encode_symbols
 from .side4_encode import encode_frames
@@ -69,7 +70,7 @@ def encode_exam(paths, folder, output, factor):
     start = time.perf_counter()
     need(type(factor) in (float, int) and factor in FACTORS, "Unsupported PC96 factor")
     need(not output.exists() and not output.is_symlink(), "Choose a new bitstream path")
-    source, mask, scales, records = prepare(paths)
+    source, mask, scales, records, source_voxels = prepare(paths)
     models.configure()
     torch.cuda.reset_peak_memory_stats()
     graph = models.load_models(folder, analysis=True)
@@ -147,15 +148,11 @@ def encode_exam(paths, folder, output, factor):
         checked.checks == transport.commitments(trace) and checked.factor == factor,
         "Serialized commitments or allocation",
     )
-    hashes = {
-        role: digest(a.transpose(2, 1, 0))
-        for role, a in zip(ROLES, restored, strict=True)
-    }
+    hashes = voxel_hashes(a.transpose(2, 1, 0) for a in restored)
     _write(output, raw)
     return {
-        **checked.report,
+        **receipt(checked.report, records, hashes, source_voxels=source_voxels),
         "trace": trace,
-        "voxels": hashes,
         "seconds": time.perf_counter() - start,
         "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
     }

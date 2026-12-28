@@ -5,14 +5,36 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__
-from .common import FACTORS, ROLES
+from bimamba_codec.data.types import DataFoundationError
+
+from . import __version__, decode, encode, evaluate, score
+from .common import FACTORS, ROLES, PC96Error
+
+
+class _Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if hasattr(namespace, self.dest):
+            parser.exit(2, f"{parser.prog}: supply {option_string} only once\n")
+        setattr(namespace, self.dest, values)
+
+
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
+    def option(self, name, **kwargs):
+        # Omitted values take their defaults from the corresponding Python API.
+        self.add_argument(name, action=_Once, default=argparse.SUPPRESS, **kwargs)
+
+    def error(self, message):
+        # argparse can include arbitrary input, including a private path, in errors.
+        if not message.startswith("the following arguments are required:"):
+            message = "Check the command, option names and allowed values above"
+        super().error(message)
 
 
 def parser():
-    cli = argparse.ArgumentParser(
-        prog="hiremri", description="HiReMRI PC96 research codec"
-    )
+    cli = _Parser(prog="hiremri", description="HiReMRI PC96 research codec")
     cli.add_argument("--version", action="version", version=__version__)
     actions = cli.add_subparsers(dest="action", required=True)
     fetch = actions.add_parser(
@@ -24,49 +46,72 @@ def parser():
     dec = actions.add_parser(
         "decode", help="Decode a complete file offline on NVIDIA L4"
     )
-    score = actions.add_parser(
-        "score", help="Compare original and reopened output, charge all file bytes"
+    scoring = actions.add_parser(
+        "score",
+        help="Compare original and reopened output, charge all file bytes",
+        description="Score standalone or match both local JSON results to the files.",
     )
     batch = actions.add_parser(
         "evaluate", help="Aggregate local examinations by patient"
     )
-    batch.add_argument("--manifest", type=Path, required=True)
+    batch.option(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="Local examinations JSON. Include both record paths per row for matching",
+    )
     for command in (enc, dec):
-        command.add_argument("--assets", type=Path, required=True)
-    for command in (enc, score):
+        command.option("--assets", type=Path, required=True)
+    for command in (enc, scoring):
         for role in ROLES:
-            command.add_argument("--" + role, type=Path, required=True)
+            command.option("--" + role, type=Path, required=True)
     for command in (fetch, enc, dec):
-        command.add_argument("--output", type=Path, required=True)
-    for command in (dec, score):
-        command.add_argument(
+        command.option("--output", type=Path, required=True)
+    for command in (dec, scoring):
+        command.option(
             "--input", type=Path, required=True, help="Complete PC96 stream"
         )
-    enc.add_argument("--factor", type=float, choices=FACTORS, default=1.0)
-    score.add_argument("--restored", type=Path, required=True)
+    enc.option("--factor", type=float, choices=FACTORS, help="Step factor (default 1.0)")
+    scoring.option(
+        "--restored", type=Path, required=True, help="Separate decoded directory"
+    )
+    scoring.option(
+        "--encoder-record", type=Path, help="Encode JSON, requires --receiver-record"
+    )
+    scoring.option(
+        "--receiver-record", type=Path, help="Decode JSON, requires --encoder-record"
+    )
     return cli
 
 
 def run(action, **args):
     if action == "decode":
-        from . import decode
-
         return decode(**args)
     if action == "encode":
-        from . import encode
-
         return encode(**args)
     if action == "fetch":
         from .assets import fetch
 
         return fetch(**args)
     if action == "evaluate":
-        from .evaluation import evaluate
-
         return evaluate(**args)
-    from .evaluation import score
+    return score(**args)
 
-    return score([args[r] for r in ROLES], args["restored"], args["input"])
+
+def _diagnostic(error, action):
+    if isinstance(error, (PC96Error, DataFoundationError)):
+        return str(error)
+    if isinstance(error, ImportError):
+        return "Check the installed package and locked dependencies"
+    if isinstance(error, OSError):
+        if action == "fetch":
+            return "Check network access and the asset directory permissions"
+        return "Check file access, output permissions and the installed native kernels"
+    if action == "decode":
+        return "Check the complete stream, assets and qualified runtime"
+    if action == "encode":
+        return "Check the input quartet, assets and qualified runtime"
+    return "Check the input files and installed dependencies"
 
 
 def main():
@@ -75,10 +120,8 @@ def main():
         result = run(**vars(args))
         print(json.dumps(result, indent=2, allow_nan=False))
     except Exception as error:
-        print(
-            f"hiremri {args.action} failed ({type(error).__name__}): {error}",
-            file=sys.stderr,
-        )
+        reason = _diagnostic(error, args.action)
+        print(f"hiremri {args.action} failed: {reason}", file=sys.stderr)
         return 1
     return 0
 

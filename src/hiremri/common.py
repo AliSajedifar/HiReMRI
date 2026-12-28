@@ -27,9 +27,13 @@ GEOMETRY = {
 }
 
 
+class PC96Error(ValueError):
+    """A diagnostic safe to show without file names, identifiers or input values."""
+
+
 def need(ok, message):
     if not ok:
-        raise ValueError(message)
+        raise PC96Error(message)
 
 
 def sha(raw):

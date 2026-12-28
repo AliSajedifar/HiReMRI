@@ -15,14 +15,44 @@ def encode(
     output: Path,
     factor: float = 1.0,
 ) -> dict:
-    """Write one PC96 examination. Return only technical checks and byte counts."""
+    """Write one PC96 examination and return its local encoder record."""
     from .encoder import encode_exam
 
     return encode_exam((t1n, t1c, t2w, t2f), Path(assets), Path(output), factor)
 
 
 def decode(*, input: Path, assets: Path, output: Path) -> dict:
-    """Restore a complete stream into a new or empty directory, offline."""
+    """Restore into a new or empty directory and return the offline receiver record."""
     from .decoder import decode_exam
 
     return decode_exam(Path(input), Path(assets), Path(output))
+
+
+def score(
+    *,
+    t1n: Path,
+    t1c: Path,
+    t2w: Path,
+    t2f: Path,
+    input: Path,
+    restored: Path,
+    encoder_record: Path | dict | None = None,
+    receiver_record: Path | dict | None = None,
+) -> dict:
+    """Score reopened files, optionally matching both result dictionaries or paths."""
+    from .evaluation import score as measure
+
+    return measure(
+        (t1n, t1c, t2w, t2f),
+        restored,
+        input,
+        encoder_record=encoder_record,
+        receiver_record=receiver_record,
+    )
+
+
+def evaluate(*, manifest: Path) -> dict:
+    """Aggregate a local JSON manifest, with paths relative to that file."""
+    from .evaluation import evaluate as measure_cohort
+
+    return measure_cohort(manifest)

@@ -17,6 +17,7 @@ from .common import (
     NATIVE,
     NATIVE_SHAPES,
     PADDED,
+    PC96Error,
     ROLES,
     SCALARS,
     canonical,
@@ -118,7 +119,7 @@ def carrier(raw):
                 "Invalid or incomplete envelope",
             )
             return kind, True, inner
-    raise ValueError("Unknown carrier version")
+    raise PC96Error("Unknown carrier version")
 
 
 def signal(raw, parts, factor):
@@ -140,7 +141,7 @@ def split(raw, parts):
     for f in FACTORS:
         if f != 1.0 and profile == allocation(parts, f):
             return f, body
-    raise ValueError("Unsupported allocation profile")
+    raise PC96Error("Unsupported allocation profile")
 
 
 def base_header(kind, mask, native, frames, scales, records):
