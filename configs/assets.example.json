@@ -2,7 +2,7 @@
   "schema": "MRIBAMBA_ASSET_CATEGORIES_EXAMPLE_V1",
   "example_only": true,
   "executable_runtime_manifest": false,
-  "purpose": "Describe external prerequisites; this file is not consumed by a numerical launcher.",
+  "purpose": "Historical categories only. The installed PC96 codec uses src/hiremri/assets.json and requirements-l4.txt.",
   "exact_model_and_receiver_packages": null,
   "pinned_linux_cuda_native_runtime": null,
   "source_bound_selected_codec_closure": null,

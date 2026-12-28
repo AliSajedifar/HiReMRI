@@ -1,0 +1,42 @@
+{
+  "schema": "hiremri.pc96.assets.v1",
+  "repository": "MaxiWb/HiReMRI-PC96",
+  "revision": "8d7e10cdde2bcf68036526d1a7b012237aedec06",
+  "files": {
+    "model.safetensors": {
+      "bytes": 46604892,
+      "sha256": "61563d6ed01d56eaec5ecee2622eee3313e2e9dcc8cc5b8f9ac23a4561dad7b8"
+    },
+    "pc96-tables-v1.bin": {
+      "bytes": 33106,
+      "sha256": "9f2ce08a96d4f4228716805cd9092cdf1aa73e9d0bcfcf9e7e76f653f8da2393"
+    }
+  },
+  "sections": [
+    {
+      "name": "side4",
+      "bytes": 132,
+      "sha256": "02ac2a3ebf8593af17d287afc56e890d1d203f69a8da8ff80a253be0279f0c03"
+    },
+    {
+      "name": "side2",
+      "bytes": 132,
+      "sha256": "33c614a04979646b27347d5de16132898b148413d9a733c51af4918bb7121fbd"
+    },
+    {
+      "name": "allocation",
+      "bytes": 104,
+      "sha256": "3784e506f7cf622b2496fc96ffadf513f57f8f3f57e68f23437c5e89a7abf3fc"
+    },
+    {
+      "name": "checkerboard",
+      "bytes": 16432,
+      "sha256": "871ebd5de226b093ab5fdad76908e0240fe5d6914decfe36c29c52597452e98b"
+    },
+    {
+      "name": "fractional",
+      "bytes": 16298,
+      "sha256": "683ba9aa737ccfa5ba8b94a219b85bda71040698be462797f1fdfcef1f3254c4"
+    }
+  ]
+}

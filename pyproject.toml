@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hiremri"
+version = "0.2.0"
+description = "HiReMRI PC96 four-contrast 3D research codec"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
+dependencies = [
+  "numpy==1.26.4",
+  "scipy==1.17.1",
+  "nibabel==5.4.2",
+  "safetensors==0.8.0",
+  "torch==2.11.0"
+]
+
+[project.scripts]
+hiremri = "hiremri.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+hiremri = ["assets.json"]
+"bimamba_codec.codec" = ["*.json"]

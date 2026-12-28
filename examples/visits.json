@@ -1,0 +1,13 @@
+{
+  "examinations": [
+    {
+      "patient": "synthetic",
+      "t1n": "../demo/source/phantom-v1-t1n.nii.gz",
+      "t1c": "../demo/source/phantom-v1-t1c.nii.gz",
+      "t2w": "../demo/source/phantom-v1-t2w.nii.gz",
+      "t2f": "../demo/source/phantom-v1-t2f.nii.gz",
+      "stream": "../demo/exam.hrm",
+      "restored": "../demo/restored"
+    }
+  ]
+}

@@ -6,9 +6,13 @@
 
 *Research code, figures and benchmark results (manuscript in preparation).*
 
-The **[pretrained HiReMRI PC96 weights](https://huggingface.co/MaxiWb/HiReMRI-PC96)** used in the study are openly available on Hugging Face for noncommercial research. No sign-in is required.
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AliSajedifar/HiReMRI/blob/v0.2.0/examples/HiReMRI_PC96.ipynb) **Run a complete PC96 round trip on an NVIDIA L4 with an AVX-512 host**
 
-[Download Safetensors (46.6 MB)](https://huggingface.co/MaxiWb/HiReMRI-PC96/resolve/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/model.safetensors) · [Run the CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96#load-the-weights) · [SHA-256 checksums](https://huggingface.co/MaxiWb/HiReMRI-PC96/resolve/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/SHA256SUMS)
+Generate a synthetic examination, compress four 3D volumes into one file and decode it in a fresh process. The notebook verifies every reconstructed FP32 voxel against the released reference and shows an original slice, its reconstruction and absolute error. It uses public downloads and temporary storage. The codec is lossy.
+
+[Install and use local NIfTI files](docs/QUICKSTART.md) · [Test the receiver alone](docs/QUICKSTART.md#check-the-receiver-alone) · [Weights and tables](https://huggingface.co/MaxiWb/HiReMRI-PC96) · [v0.2.0 release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.2.0) · [Small CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96#load-the-weights)
+
+The public v1 format carries the original PC96 numerical streams under [new headers for local files](docs/METHOD.md#pc96-public-v1-stream). The synthetic check tests inference. The results below come from the original study.
 
 A four-contrast brain MRI exam produces four 3D views of the same anatomy (T1, T1ce, T2, and T2-FLAIR). Those scans take space to archive and time to send between clinics or load for model training. A codec that works one contrast or one slice at a time misses patterns shared across scans or between neighboring slices. Even when the average error across an image is small, lossy compression can change where a segmentation model draws the tumor boundary.
 
@@ -140,12 +144,14 @@ python -I -B tests/test_release_components.py
 
 The suite checks rANS coding and reference records. With NumPy and CPU PyTorch it also checks preprocessing, phase-to-voxel placement and residual tensor shapes. [Quickstart](docs/QUICKSTART.md) · [Developer guide and dependencies](docs/DEVELOPER_GUIDE.md)
 
-The [CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96/blob/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/example.py) loads the published weights and runs the joint 3D base, both residual transforms and the probability head on synthetic inputs. [Full MRI encoding and independent decoding](docs/RUNTIME_AND_SCOPE.md#software-and-assets) still require private workers, additional receiver assets and the pinned runtime.
+The [CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96/blob/05db64b16fa8fbd027ca8316c71d8eafcdc2b8c3/example.py) loads the published weights and runs the joint 3D base, both residual transforms and the probability head on synthetic inputs. It uses continuous residual latents on small tensors. For the hard quantizers, entropy coder, LP10 and full independent receiver follow the [PC96 quickstart](docs/QUICKSTART.md).
 
 ## Software citation and data credits
 
-*HiReMRI (Hierarchical Residual MRI Compression): Source Components*. Version 0.1.0 [software]. [Versioned software release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0)
+*HiReMRI (Hierarchical Residual MRI Compression), PC96 research codec*. Version 0.2.0 [software]. [Versioned software release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.2.0)
 
-Apache 2.0 covers the [source software](LICENSE). The [model card](https://huggingface.co/MaxiWb/HiReMRI-PC96#use-and-attribution) explains that no separate reuse license is granted for the weights.
+*HiReMRI (Hierarchical Residual MRI Compression): Source Components*. Version 0.1.0 [software]. [Earlier release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0)
+
+Apache 2.0 covers the [source software](LICENSE). The [model card](https://huggingface.co/MaxiWb/HiReMRI-PC96#use-and-attribution) covers the shared numerical assets for noncommercial research. No separate reuse license is granted for weights or derived tables.
 
 The MRI panels show derived views from BraTS 2023 adult glioma under the dataset's noncommercial terms. [BraTS attribution, citations and figure terms](docs/RESULTS.md#data-and-credits)

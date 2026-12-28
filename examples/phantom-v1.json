@@ -1,0 +1,185 @@
+{
+  "score": {
+    "case": "phantom-v1",
+    "shape_xyz": [
+      240,
+      240,
+      155
+    ],
+    "support_voxels": 1587570,
+    "complete_bytes": 730387,
+    "stream_sha256": "756fa6daf44edbe68849423a507f6b9da8deed3e4926f6378887bbec429d5aa6",
+    "original_scalars": 35712000,
+    "bits_per_scalar": 0.16361715949820788,
+    "channels": {
+      "t1n": {
+        "scale": 572.0,
+        "source_f32le_xyz_c_sha256": "7a38e80070ad0ee5c1c29fac542e3d42716707cd8896ee7addf042ef4f0fb07f",
+        "restored_f32le_xyz_c_sha256": "9a10cda45d9981630441146518137196334545bda8af8101be57e40689cf3470",
+        "full": {
+          "mse": 0.0001482590233866056,
+          "psnr_db": 38.28978864994022,
+          "zero_mse": false,
+          "ssim": 0.980784103796862
+        },
+        "support": {
+          "mse": 0.0008337626440381298,
+          "psnr_db": 30.78957566935243,
+          "zero_mse": false,
+          "ssim": 0.8930188167804852
+        }
+      },
+      "t1c": {
+        "scale": 1045.0,
+        "source_f32le_xyz_c_sha256": "4ef8e6f8d1a9eb8f70c78fcfa3e126fe538923c31282bec31902caf7e26caaf2",
+        "restored_f32le_xyz_c_sha256": "2bf2fa11ec94933bb3d0885d8fcff28996b06f3086873632fb2bfbad8ed596c3",
+        "full": {
+          "mse": 7.571112584597066e-05,
+          "psnr_db": 41.20840295685294,
+          "zero_mse": false,
+          "ssim": 0.9857927188872627
+        },
+        "support": {
+          "mse": 0.0004257758281857346,
+          "psnr_db": 33.70818997626514,
+          "zero_mse": false,
+          "ssim": 0.9210961204775451
+        }
+      },
+      "t2w": {
+        "scale": 1271.0,
+        "source_f32le_xyz_c_sha256": "37d135dbab17c56da58290eb63728d6d1d157cf987661009a98dcfd099f3292f",
+        "restored_f32le_xyz_c_sha256": "84688ddd02a88c84513bd8e9007d34f57f38bf71f9fbc4f87f8ce6cc19f6e692",
+        "full": {
+          "mse": 9.834886740818058e-05,
+          "psnr_db": 40.072306370787544,
+          "zero_mse": false,
+          "ssim": 0.9851230206444933
+        },
+        "support": {
+          "mse": 0.0005530834471678325,
+          "psnr_db": 32.57209339019974,
+          "zero_mse": false,
+          "ssim": 0.9176153943439292
+        }
+      },
+      "t2f": {
+        "scale": 830.0,
+        "source_f32le_xyz_c_sha256": "0ee0350f021268b681627cd055f29827cf0cddf02c00968246a4a6fb260f45ea",
+        "restored_f32le_xyz_c_sha256": "7a9c660c9e441fd61831f0ad7e602bc44e03045093d435a14e4ef3b7112b9d05",
+        "full": {
+          "mse": 8.853336256512929e-05,
+          "psnr_db": 40.528930406290414,
+          "zero_mse": false,
+          "ssim": 0.982063312026738
+        },
+        "support": {
+          "mse": 0.0004978841002169823,
+          "psnr_db": 33.02871742570262,
+          "zero_mse": false,
+          "ssim": 0.9004177917497191
+        }
+      }
+    },
+    "full": {
+      "mse": 0.00010271309480147153,
+      "psnr_db": 39.88374185054231,
+      "zero_mse": false,
+      "ssim": 0.983440788838839
+    },
+    "support": {
+      "mse": 0.0005776265049021698,
+      "psnr_db": 32.38352886995452,
+      "zero_mse": false,
+      "ssim": 0.9080370308379196
+    }
+  },
+  "geometry": {
+    "affine": [
+      [
+        -1.0,
+        0.0,
+        0.0,
+        119.0
+      ],
+      [
+        0.0,
+        -1.0,
+        0.0,
+        129.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        -72.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "qform": [
+      [
+        -1.0,
+        0.0,
+        0.0,
+        119.0
+      ],
+      [
+        0.0,
+        -1.0,
+        0.0,
+        129.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        -72.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "sform": [
+      [
+        -1.0,
+        0.0,
+        0.0,
+        119.0
+      ],
+      [
+        0.0,
+        -1.0,
+        0.0,
+        129.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        -72.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "spacing_mm": [
+      1,
+      1,
+      1
+    ],
+    "xyzt_units": 2,
+    "qform_code": 1,
+    "sform_code": 1
+  }
+}

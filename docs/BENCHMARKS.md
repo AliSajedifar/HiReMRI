@@ -1,5 +1,7 @@
 # Complete-codec benchmarks
 
+These are historical study measurements. The [public codec check](QUICKSTART.md) uses one synthetic examination with a versioned public header. Its file size and quality are reported separately.
+
 ## Study populations
 
 | Comparison | Patients | Examinations | Purpose |

@@ -33,8 +33,24 @@ The historical comparison used co-registered BraTS 2023 adult glioma examination
 
 ## Software and assets
 
-The public release provides array preprocessing, residual transforms and phase shuffling, neural and entropy components, a scalar rANS round trip, and optional synthetic component checks. The [PC96 weights and CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96) are available separately on Hugging Face.
+[Run the PC96 synthetic check](QUICKSTART.md) or use four eligible local volumes. Version 0.2.0 includes the encoder, decoder, native source, scoring tools and one synthetic unity stream. The [Hub manifest](../src/hiremri/assets.json) specifies 46,604,892 bytes of Safetensors and 33,106 bytes of fixed tables. The same 46,637,998 bytes cover all four operating points. The historical 77,521,854-byte receiver package included additional objects. The public implementation reuses the shared neural file, including its stored entropy buffers. It never fits tables during inference. Shared files and software are outside the per-examination rate.
 
-The 46.6 MB Safetensors file contains the learned parameters and base entropy buffers. Full MRI encoding and independent decoding also require private producer and receiver workers, quantizers and probability tables, input admission records, and the pinned numerical runtime. The 77.5 MB HiReMRI receiver asset set includes non-neural assets and is shared across examinations and operating points. The TCM central checkpoint's receiver model file occupies 182.0 MB.
+### Public qualification on one synthetic examination
 
-[Reader quickstart](QUICKSTART.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Asset categories](../configs/assets.example.json) · [v0.1.0 software release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0) · [Data and credits](RESULTS.md#data-and-credits)
+| Component | Tested configuration |
+| --- | --- |
+| Host | Linux x86-64, Intel Xeon 2.20 GHz, 12 logical CPUs, AVX512, g++ 13.3.0 with C++17 |
+| Device | NVIDIA L4, driver 580.82.07, CUDA 13.0, cuDNN runtime 91900 |
+| Numerical stack | CPython 3.11.14, PyTorch 2.11.0+cu130, NumPy 1.26.4, SciPy 1.17.1, zlib 1.3.1 |
+| Files | nibabel 5.4.2, Safetensors 0.8.0 |
+| Provisioning | uv 0.11.6, [wheel lock](../requirements-l4.txt), [installer](../scripts/install.sh) |
+
+One staged Colab run took **77.3 s to encode** and **35.5 s to decode** at unity, including fresh processes and local I/O. Standalone scoring took 14.8 s. PyTorch reported peak allocated GPU memory of 12.34 and 12.32 GiB respectively. This excludes CUDA context overhead and reserved memory. Downloads for the 36 locked wheels total about 2.78 GB. The staged environment and separate wheel cache each occupied 4.7 GiB. The managed interpreter used another 98 MiB. Allow extra room for the cache, native build and volumes. These observations describe a single phantom. The study timing and memory tables above refer to different inputs and software packaging.
+
+On this input, the extracted original numerical functions and the public implementation agreed on hard symbols, context decisions, fractional bins, LP10 choices, intermediate reconstructions, complete file with [public v1 headers](METHOD.md#the-synthetic-file-and-the-study-format) and four reopened FP32 arrays. Cross-decoding succeeded in both directions. The original-function harness used the same numerical assets and a neutral header adapter. It did not execute the restricted study workflow. Each nonunity factor also completed an independent public round trip. A truncated file failed without exporting a quartet.
+
+Use the tested stack for whole-volume inference. The implementation disables autocast and TF32 for the evaluated path, uses deterministic PyTorch kernels, computes hyperprior and context probabilities on CPU and checks symbol and image commitments before writing volumes. An additional AVX2 host with the CPU-only PyTorch wheel reproduced the base integer streams, SIDE4 and the initial occupancy masks. Both the original numerical decoder and this implementation failed to consume the same SIDE2 group there (pass 0, channel 4). The host and wheel changed together, so this check does not isolate a single cause. Full inference checks for the tested AVX-512 CPU capability, GPU and PyTorch build. A change to an entropy decision is a compatibility failure, even when a distortion metric looks plausible.
+
+The public Head processes active tiles concurrently while retaining the original halo and output order. LP10 uses the original color order, local batches and last partial batch. Bitwise claims are confined to the observed reference on this stack. The [CPU example](https://huggingface.co/MaxiWb/HiReMRI-PC96#load-the-weights) covers small components only.
+
+[Developer guide](DEVELOPER_GUIDE.md) · [Earlier component release](https://github.com/AliSajedifar/HiReMRI/releases/tag/v0.1.0) · [Data and credits](RESULTS.md#data-and-credits)
