@@ -95,11 +95,11 @@ def headers(records):
     )
     result = [_header(record) for record in records]
     first = result[0]
-    for h in result[1:]:
+    for role, h in zip(ROLES[1:], result[1:], strict=True):
         need(
             np.allclose(first.get_best_affine(), h.get_best_affine(), rtol=0, atol=1e-5)
             and np.allclose(first.get_zooms(), h.get_zooms(), rtol=0, atol=1e-6),
-            "Co-registered inputs on the same millimetre grid are required",
+            f"Expected {role} on the same co-registered millimetre grid as t1n",
         )
     return result
 
@@ -137,8 +137,8 @@ def _read_volume(path):
     return volume, record
 
 
-def read_quartet(paths, *, label="source"):
-    """Return XYZ arrays, ordered geometry and physical file identities by role."""
+def _identify(paths, label):
+    """Map physical identities to files in the codec's contrast order."""
     paths = tuple(Path(p) for p in paths)
     need(len(paths) == len(ROLES), f"Expected four {label} NIfTI files")
     identities = {}
@@ -153,9 +153,13 @@ def read_quartet(paths, *, label="source"):
         )
         key = (info.st_dev, info.st_ino)
         need(key not in identities, f"Use a distinct file for {label} {role}")
-        identities[key] = role
+        identities[key] = (role, path)
+    return identities
+
+
+def _read_files(files, label):
     records, arrays = [], []
-    for role, path in zip(ROLES, paths, strict=True):
+    for role, path in files.values():
         try:
             volume, record = _read_volume(path)
         except PC96Error as error:
@@ -165,11 +169,30 @@ def read_quartet(paths, *, label="source"):
         records.append(record)
         arrays.append(volume)
     headers(records)
-    return tuple(arrays), records, identities
+    return tuple(arrays), records
+
+
+def read_quartet(paths, *, label="source"):
+    return _read_files(_identify(paths, label), label)
+
+
+def read_pair(paths, restored):
+    """Reject any file shared across roles or sets before reading image data."""
+    inputs = _identify(paths, "source")
+    outputs = _identify([restored / (r + ".nii.gz") for r in ROLES], "restored")
+    for key, (role, _) in outputs.items():
+        if key in inputs:
+            source_role, _ = inputs[key]
+            raise PC96Error(f"Restored {role} shares a file with source {source_role}")
+    original, spatial = _read_files(inputs, "source")
+    recon, actual = _read_files(outputs, "restored")
+    for role, src, dst in zip(ROLES, spatial, actual, strict=True):
+        need(src == dst, f"Restored geometry differs from the source for {role}")
+    return original, recon, spatial, frozenset(inputs), frozenset(outputs)
 
 
 def prepare(paths):
-    volumes, records, _ = read_quartet(paths)
+    volumes, records = read_quartet(paths)
     source_voxels = voxel_hashes(volumes)
     norm = normalize_modalities_xyz(volumes)
     mask = np.logical_or.reduce([v != 0 for v in volumes])
@@ -214,7 +237,7 @@ def export(folder, restored, records):
             image.header.set_slope_inter(1.0, 0.0)
             nib.save(image, str(path))
             paths.append(path)
-        arrays, actual, _ = read_quartet(paths, label="restored")
+        arrays, actual = read_quartet(paths, label="restored")
         need(
             actual == records
             and all(

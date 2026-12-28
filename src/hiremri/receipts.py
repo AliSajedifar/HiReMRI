@@ -34,9 +34,14 @@ def receipt(report, spatial, voxels, *, source_voxels=None):
 
 
 def read_json(path, label):
+    duplicate = None
+
     def unique(pairs):
+        nonlocal duplicate
         obj = dict(pairs)
-        need(len(obj) == len(pairs), f"Duplicate JSON key in {label}")
+        if len(obj) != len(pairs) and duplicate is None:
+            # Defer the error until we can locate the row without printing a key.
+            duplicate = obj
         return obj
 
     def invalid_number(_):
@@ -45,13 +50,20 @@ def read_json(path, label):
     try:
         path = Path(path)
         need(path.is_file(), f"Expected a regular file for {label}")
-        return json.loads(
+        result = json.loads(
             path.read_bytes(), object_pairs_hook=unique, parse_constant=invalid_number
         )
     except PC96Error:
         raise
     except (OSError, TypeError, ValueError, RecursionError) as error:
         raise PC96Error(f"Cannot read {label} as JSON") from error
+    if duplicate is not None:
+        if type(result) is dict and type(result.get("examinations")) is list:
+            for index, entry in enumerate(result["examinations"], 1):
+                if entry is duplicate:
+                    raise PC96Error(f"Examination {index}: duplicate JSON key")
+        raise PC96Error(f"Duplicate JSON key in {label}")
+    return result
 
 
 def stream_identity(path):

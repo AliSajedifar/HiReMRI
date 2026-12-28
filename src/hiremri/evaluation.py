@@ -13,7 +13,7 @@ from bimamba_codec.data.types import DataFoundationError
 
 from .common import FACTORS, ROLES, SCALARS, XYZ, PC96Error, need
 from .receipts import match, read_json, stream_identity, voxel_hashes
-from .volumes import read_quartet
+from .volumes import read_pair
 
 
 def _mean(values):
@@ -85,15 +85,7 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
         "Supply both encoder_record and receiver_record, or neither",
     )
     size, checksum = stream_identity(Path(stream))
-    original, source_geometry, inputs = read_quartet(paths)
-    recon, output_geometry, outputs = read_quartet(
-        [Path(restored) / (r + ".nii.gz") for r in ROLES], label="restored"
-    )
-    for key, role in outputs.items():
-        if key in inputs:
-            raise PC96Error(f"Restored {role} shares a file with source {inputs[key]}")
-    for role, src, dst in zip(ROLES, source_geometry, output_geometry, strict=True):
-        need(src == dst, f"Restored geometry differs from the source for {role}")
+    original, recon, spatial, inputs, outputs = read_pair(paths, Path(restored))
     sources, reopened = voxel_hashes(original), voxel_hashes(recon)
     factor = None
     if encoder_record is not None:
@@ -102,7 +94,7 @@ def _measure(paths, restored, stream, encoder_record, receiver_record):
             receiver_record,
             size=size,
             checksum=checksum,
-            spatial=source_geometry,
+            spatial=spatial,
             source=sources,
             restored=reopened,
         )
@@ -165,9 +157,14 @@ def _group_visits(rows):
         hashes = [channels[r].get(field) for r in ROLES]
         if state == "matched":
             evidence = [checksum, *hashes]
-            evidence.extend(channels[r].get("restored_f32le_xyz_c_sha256") for r in ROLES)
+            evidence.extend(
+                channels[r].get("restored_f32le_xyz_c_sha256") for r in ROLES
+            )
             need(
-                all(type(h) is str and re.fullmatch("[0-9a-f]{64}", h) for h in evidence),
+                all(
+                    type(h) is str and re.fullmatch("[0-9a-f]{64}", h)
+                    for h in evidence
+                ),
                 f"{label}: incomplete matched measurement",
             )
         # Older callers may supply just the numeric metrics for aggregation.
@@ -273,10 +270,10 @@ def evaluate(manifest):
                 sources.isdisjoint(outputs) and restored.isdisjoint(inputs),
                 "A source file is also used as a restoration in another row",
             )
-            need(frozenset(outputs) not in quartets, "Repeated physical output quartet")
+            need(outputs not in quartets, "Repeated physical output quartet")
             sources.update(inputs)
             restored.update(outputs)
-            quartets.add(frozenset(outputs))
+            quartets.add(outputs)
         except (PC96Error, DataFoundationError) as error:
             raise PC96Error(f"Examination {index}: {error}") from error
         rows.append((entry["patient"], metrics))
