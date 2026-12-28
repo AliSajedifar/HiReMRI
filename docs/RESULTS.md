@@ -18,7 +18,7 @@
 
 ## Runtime on one host
 
-[Execution times, achieved rates and memory](RUNTIME_AND_SCOPE.md#fresh-process-timings) · [Training exposure and software availability](RUNTIME_AND_SCOPE.md#study-scope)
+[Execution times, achieved rates and memory](RUNTIME_AND_SCOPE.md#fresh-process-timings) · [Study population and segmentation protocol](RUNTIME_AND_SCOPE.md#study-scope)
 
 ## What limited the final residual stage?
 

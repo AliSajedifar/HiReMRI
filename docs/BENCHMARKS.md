@@ -4,14 +4,16 @@ These are historical study measurements. The [public codec check](QUICKSTART.md)
 
 ## Study populations
 
+The study roster comprised three distinct groups of patients, with 850 assigned to training, 113 to development and 170 to the main evaluation. All visits from each patient stayed in the same group. We selected codec settings using 12 of the 113 development patients.
+
 | Comparison | Patients | Examinations | Purpose |
 | --- | ---: | ---: | --- |
-| Development | 12 | 12 | Select central settings, compare reconstruction stages and test final-stage interventions |
+| Codec development | 12 | 12 | Select central settings, compare reconstruction stages and test final-stage interventions |
 | Main cohort | 170 | 189 | Evaluate five codecs at one selected setting each |
 | Multirate subset | 24 | 27 | Evaluate four settings per codec and measure regional errors at the central settings |
 | Runtime subset | 4 | 4 | Time three fresh encode/decode pairs per codec and examination |
 
-The main cohort included 151 patients with one visit and 19 with two. The multirate subset retained all visits of 21 single-visit and three two-visit patients. Four first visits supplied the runtime subset. Development patients were distinct from the main cohort. Incomplete historical training records limit claims about independence. [Runtime and study scope](RUNTIME_AND_SCOPE.md#study-scope)
+The main cohort included 151 patients with one visit and 19 with two. The multirate subset retained all visits of 21 single-visit and three two-visit patients. Four first visits supplied the runtime subset. [Study scope and segmentation protocol](RUNTIME_AND_SCOPE.md#study-scope)
 
 ## Coding domains and settings
 

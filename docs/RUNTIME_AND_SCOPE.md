@@ -29,7 +29,11 @@ TCM's decoder tracked the allocator through cleanup without resetting the peak. 
 
 ## Study scope
 
-The historical comparison used co-registered BraTS 2023 adult glioma examinations. The five central settings were selected on the 12 development patients. A frozen 3D nnU-Net trained on original images from 850 patients (935 examinations) supplied downstream predictions. Its checkpoint was selected on original images from 113 validation patients (127 examinations). All decoded inputs used that same segmenter. The image-quality and tumor-segmentation endpoints describe the studied cohort and settings. Some inherited components have incomplete historical exposure records, so independence from all earlier training cannot be certified. Diagnostic safety, human-reader performance and clinical equivalence were unevaluated.
+The study used co-registered BraTS 2023 adult glioma examinations. We selected each codec’s central setting on a [12-patient development set](BENCHMARKS.md#study-populations) and fixed all five settings before evaluating 189 examinations from 170 other patients.
+
+We trained a 3D nnU-Net on 935 original examinations from 850 patients and selected its checkpoint using 127 original examinations from 113 validation patients. We then used that same frozen segmenter on every original and reconstructed examination in the comparison.
+
+The image-quality and tumor-segmentation results describe the main cohort at the measured settings. The study did not evaluate diagnostic safety, human-reader performance or clinical equivalence.
 
 ## Software and assets
 

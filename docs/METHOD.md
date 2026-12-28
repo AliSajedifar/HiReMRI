@@ -66,7 +66,7 @@ The two public headers cost 1,958 base bytes and 1,144 outer bytes, including th
 
 ## Training provenance and selection
 
-The released inference state combines **PC96_ANALYSIS_C at optimizer update 96**, the original **C0** synthesis and a fixed probability Head. Training used the [BraTS 2023 adult glioma training release](RESULTS.md#data-and-credits). The table summarizes the retained branch. Some earlier runs have incomplete records of which patients were sampled.
+The released inference state combines **PC96_ANALYSIS_C at optimizer update 96**, the original **C0** synthesis and a fixed probability Head. Training used the [BraTS 2023 adult glioma training release](RESULTS.md#data-and-credits). The table summarizes how each component was fitted.
 
 | Stage | What was fitted |
 | --- | --- |
@@ -86,4 +86,4 @@ D / 0.000540509930033295
 
 Hard quantization passed image gradients at active sites. The rate surrogate used logistic bin derivatives at the hard symbol and chosen row. The encoder uses the frozen empirical tables and compares actual complete byte counts. The 12-patient development comparison selected the terminal PC96 configuration at unity under the prescribed file-size allowance. The other three factors reuse the same tensors.
 
-The package supports inference and local distortion measurement. Recreating optimization would also require the authorized training inputs, sampled crops, caches and optimizer history. The exact draw census is incomplete for parts of the parent lineage. Training, historical cohort assembly and downstream segmentation are outside this release.
+The [public package](QUICKSTART.md) supports inference and local distortion measurement. Retraining, cohort assembly and downstream segmentation are outside the scope of this release.

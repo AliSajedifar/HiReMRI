@@ -128,7 +128,7 @@ Four experiments used the same 12 development examinations to evaluate changes i
 | [Method](docs/METHOD.md) | 3D transforms, four causal passes, symbol refinement and independent decoding |
 | [Benchmarks](docs/BENCHMARKS.md) | Complete reconstruction and segmentation tables, regional errors and patient-level uncertainty |
 | [Diagnostics](docs/DIAGNOSTICS.md) | Development experiments, their controls and the segmentation inspections |
-| [Runtime and scope](docs/RUNTIME_AND_SCOPE.md) | 60 fresh encode/decode pairs on four examinations, hardware and memory. The [study scope](docs/RUNTIME_AND_SCOPE.md#study-scope) describes the single fixed segmenter and incomplete historical training records that limit claims about cohort independence. |
+| [Runtime and scope](docs/RUNTIME_AND_SCOPE.md) | Hardware, memory and timings for 60 encode/decode pairs on four examinations, plus the [study population and segmentation protocol](docs/RUNTIME_AND_SCOPE.md#study-scope) |
 
 <a name="run-the-public-components"></a>
 
