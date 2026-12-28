@@ -1,6 +1,7 @@
 """PC96 initialization, last-pass search, finite row offsets and actual byte fallback."""
 
 import hashlib
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -76,8 +77,36 @@ def best_offset(values, rows, bins, costs):
     return min(range(-112, 113), key=score)
 
 
+@dataclass(frozen=True, slots=True)
+class OffsetBundle:
+    offsets: tuple[int, ...]
+    groups: tuple[bytes, ...]
+    effective_rows: str
+
+
+def _bundle(initial, offsets, groups):
+    # Match the receiver's clipped little-endian rows in pass/channel/raster order.
+    rows = hashlib.sha256()
+    for p, (_, j, _) in enumerate(initial):
+        for rel in range(8):
+            rows.update(effective(j[rel], offsets[8 * p + rel]).tobytes())
+    return OffsetBundle(tuple(offsets), tuple(groups), rows.hexdigest())
+
+
 def encode_symbols(
-    ctx, q, head, book, profile, decoder, source, first, mask, trace, *, device
+    ctx,
+    q,
+    head,
+    book,
+    profile,
+    decoder,
+    source,
+    first,
+    mask,
+    trace,
+    *,
+    device,
+    compare_offsets=False,
 ):
     initial = []
     log = Decisions()
@@ -119,16 +148,16 @@ def encode_symbols(
             original.append(base)
             adjusted.append(trial)
             offsets.append(d)
-    # The historic R7 header changes schema text in addition to the 32-byte
-    # offset block. A tie keeps the initial complete representation.
+    # Preserve the historical cutoff. Public v1 carries 32 offsets either way.
     old_schema = "GLOBAL_PARENT_C_SIDE4_CONTEXT_V1"
     new_schema = "GLOBAL_PARENT_C_SIDE2_ROW_OFFSET_V1"
     saved = sum(map(len, original)) - sum(map(len, adjusted))
-    if saved <= 32 + len(new_schema) - len(old_schema):
-        adjusted, offsets = original, [0] * 32
-    for p, (_, j, _) in enumerate(initial):
-        for rel in range(8):
-            log.adjusted.update(effective(j[rel], offsets[8 * p + rel]).tobytes())
-    log.finish(trace)
-    trace["offsets"] = offsets
-    return out, np.asarray(offsets, np.int8).tobytes(), b"".join(adjusted)
+    choices = [([0] * 32, original), (offsets, adjusted)]
+    if saved > 32 + len(new_schema) - len(old_schema):
+        choices.reverse()
+    # Every retained nonzero offset strictly shortened one pair, so zero
+    # savings means the two bundles are identical. Share unchanged pair bytes.
+    if not compare_offsets or saved == 0:
+        choices.pop()
+    trace.update(log.selectors())
+    return out, tuple(_bundle(initial, *choice) for choice in choices)

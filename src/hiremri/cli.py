@@ -8,7 +8,7 @@ from pathlib import Path
 from bimamba_codec.data.types import DataFoundationError
 
 from . import __version__, decode, encode, evaluate, score
-from .common import FACTORS, ROLES, PC96Error
+from .common import FACTORS, OFFSET_POLICIES, ROLES, PC96Error
 
 
 class _Once(argparse.Action):
@@ -72,6 +72,11 @@ def parser():
             "--input", type=Path, required=True, help="Complete PC96 stream"
         )
     enc.option("--factor", type=float, choices=FACTORS, help="Step factor (default 1.0)")
+    enc.option(
+        "--offset-policy",
+        choices=OFFSET_POLICIES,
+        help="Keep the historical threshold (default) or compare complete file sizes",
+    )
     scoring.option(
         "--restored", type=Path, required=True, help="Separate decoded directory"
     )

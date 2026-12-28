@@ -111,10 +111,12 @@ class Decisions:
             self.selector.update(row.tobytes())
             self.fraction.update(phase.tobytes())
 
+    def selectors(self):
+        return {"decisions": self.selector.hexdigest(), "bins": self.fraction.hexdigest()}
+
     def finish(self, trace):
         trace.update(
-            decisions=self.selector.hexdigest(),
-            bins=self.fraction.hexdigest(),
+            self.selectors(),
             effective_rows=self.adjusted.hexdigest(),
         )
 

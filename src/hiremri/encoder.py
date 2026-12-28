@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from . import models, transport
-from .common import FACTORS, NATIVE_SHAPES, PAD, digest, need, pad
+from .common import FACTORS, NATIVE_SHAPES, OFFSET_POLICIES, PAD, digest, need, pad, sha
 from .context import context, required_latents
 from .native import mask_encode
 from .profiles import quantizers
@@ -65,10 +65,60 @@ def _write(output, raw):
         os.link(dest, output)
 
 
+def _choose_file(bundles, trace, images, *, parts, factor, records, **shared):
+    """Compare signaled lengths in preference order, with the historical bundle first."""
+    best = None
+    comparing = len(bundles) > 1
+    for bundle in bundles:
+        candidate = {
+            **trace,
+            "effective_rows": bundle.effective_rows,
+            "offsets": list(bundle.offsets),
+            **images,
+        }
+        groups = b"".join(bundle.groups)
+        raw = transport.choose(
+            **shared,
+            parts=parts,
+            factor=factor,
+            records=records,
+            offsets=np.asarray(bundle.offsets, np.int8).tobytes(),
+            groups=groups,
+            trace=candidate,
+            skip_oversize=comparing,
+        )
+        if raw is None:
+            del groups
+            continue
+        checked = transport.unpack(raw, parts)
+        need(
+            checked.checks == transport.commitments(candidate)
+            and checked.factor == factor
+            and checked.records == records
+            and checked.report["offsets"] == candidate["offsets"]
+            and checked.report["ledger"]["side2"] == len(groups),
+            "Serialized commitments, allocation, geometry or SIDE2 data differ",
+        )
+        if comparing:
+            need(
+                checked.report["side2_sha256"] == sha(groups),
+                "Serialized SIDE2 groups differ from the offset candidate",
+            )
+        if best is None or len(raw) < len(best[0]):
+            best = raw, candidate, checked.report
+        del checked, groups
+    need(best is not None, "Examination exceeds the PC96 size bounds")
+    return best
+
+
 @torch.inference_mode()
-def encode_exam(paths, folder, output, factor):
+def encode_exam(paths, folder, output, factor, *, offset_policy="historical"):
     start = time.perf_counter()
     need(type(factor) in (float, int) and factor in FACTORS, "Unsupported PC96 factor")
+    need(
+        type(offset_policy) is str and offset_policy in OFFSET_POLICIES,
+        "Use historical or complete-size for the offset policy",
+    )
     need(not output.exists() and not output.is_symlink(), "Choose a new bitstream path")
     source, mask, scales, records, source_voxels = prepare(paths)
     device = models.configure()
@@ -117,7 +167,7 @@ def encode_exam(paths, folder, output, factor):
     trace.update(required2=digest(ctx.required), implicit_zeros=digest(ctx.zeros))
     counts = populations(ctx)
     torch.cuda.empty_cache()
-    image, offsets, groups = encode_symbols(
+    image, bundles = encode_symbols(
         ctx,
         q,
         graph.head,
@@ -129,33 +179,32 @@ def encode_exam(paths, folder, output, factor):
         mask,
         trace,
         device=device,
+        compare_offsets=offset_policy == "complete-size",
     )
     restored = models.restore(image, scales)
-    trace.update(normalized=digest(image), restored=digest(restored))
-    raw = transport.choose(
-        mask_frame,
-        native,
-        frames,
-        scales,
-        records,
-        graph.parts,
-        factor,
-        counts,
-        16 * int(ctx.required.sum()),
-        profile.omission_enabled(),
-        offsets,
-        groups,
+    images = {"normalized": digest(image), "restored": digest(restored)}
+    raw, trace, report = _choose_file(
+        bundles,
         trace,
+        images,
+        mask=mask_frame,
+        native=native,
+        alternatives=frames,
+        scales=scales,
+        records=records,
+        parts=graph.parts,
+        factor=factor,
+        counts=counts,
+        required=16 * int(ctx.required.sum()),
+        omit=profile.omission_enabled(),
     )
-    checked = transport.unpack(raw, graph.parts)
-    need(
-        checked.checks == transport.commitments(trace) and checked.factor == factor,
-        "Serialized commitments or allocation",
-    )
+    del bundles
     hashes = voxel_hashes(a.transpose(2, 1, 0) for a in restored)
     _write(output, raw)
     return {
-        **receipt(checked.report, records, hashes, source_voxels=source_voxels),
+        **receipt(report, records, hashes, source_voxels=source_voxels),
+        "offset_policy": offset_policy,
+        "offset_choice": "adjusted" if any(report["offsets"]) else "zero",
         "trace": trace,
         "seconds": time.perf_counter() - start,
         "peak_cuda_bytes": torch.cuda.max_memory_allocated(device),

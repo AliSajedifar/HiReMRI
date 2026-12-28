@@ -191,7 +191,10 @@ def choose(
     offsets,
     groups,
     trace,
+    *,
+    skip_oversize=False,
 ):
+    """Choose a signaled file. Only a comparison can skip oversized carriers."""
     old, new = alternatives
     first = "R9" if all(f[0] in (4, 5) for f in old) else "mixed"
     variants = [(first, old)]
@@ -209,10 +212,10 @@ def choose(
             kind, base, parts, factor, counts, required, omit, commitments(trace)
         )
         inner = frame(plain, h, offsets + base + groups)
-        need(
-            len(base) <= MAX_BASE and len(inner) <= MAX_FILE,
-            "Examination exceeds the PC96 size bounds",
-        )
+        if len(base) > MAX_BASE or len(inner) > MAX_FILE:
+            if skip_oversize:
+                continue
+            raise PC96Error("Examination exceeds the PC96 size bounds")
         wrapped = wrap(compressed, inner)
         selected = min((inner, wrapped), key=len)
         trace["candidates"][kind] = {
@@ -222,7 +225,7 @@ def choose(
         }
         if best is None or len(selected) < len(best):
             best = selected
-    return signal(best, parts, factor)
+    return None if best is None else signal(best, parts, factor)
 
 
 def _uint(n, minval, maxval):

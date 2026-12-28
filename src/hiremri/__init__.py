@@ -14,11 +14,18 @@ def encode(
     assets: Path,
     output: Path,
     factor: float = 1.0,
+    offset_policy: str = "historical",
 ) -> dict:
-    """Write one PC96 examination and return its local encoder record."""
+    """Write PC96 and return a local record. Use complete-size to compare packaging."""
     from .encoder import encode_exam
 
-    return encode_exam((t1n, t1c, t2w, t2f), Path(assets), Path(output), factor)
+    return encode_exam(
+        (t1n, t1c, t2w, t2f),
+        Path(assets),
+        Path(output),
+        factor,
+        offset_policy=offset_policy,
+    )
 
 
 def decode(*, input: Path, assets: Path, output: Path) -> dict:

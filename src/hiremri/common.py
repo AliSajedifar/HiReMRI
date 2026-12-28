@@ -9,6 +9,7 @@ import numpy as np
 
 ROLES = ("t1n", "t1c", "t2w", "t2f")
 FACTORS = (1.25, 1.125, 1.0, 0.8)
+OFFSET_POLICIES = ("historical", "complete-size")
 XYZ = (240, 240, 155)
 DHW = XYZ[::-1]
 PAD = ((2, 3), (8, 8), (8, 8))
