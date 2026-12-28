@@ -12,7 +12,7 @@ Use the [standalone synthetic receiver](QUICKSTART.md#check-the-receiver-alone) 
 
 ## Retry or rebuild
 
-Run the [installer](../scripts/install.sh) from the checkout root in a fresh host shell with `python3 -m pip` available. The default target is `.venv`. A normal install refuses existing targets, including symlinks. After a provisioning failure, leave the original environment in place and choose a fresh path. Relative targets start at the checkout root.
+Run the [installer](../scripts/install.sh) from the checkout root in a fresh host shell with `python3 -m pip` available. Relative targets start at the checkout root. The default is `.venv`. Use a new directory without a final symlink. Both the target and `TMPDIR` must resolve outside `src/`. If provisioning fails or a rebuild reports a missing, old or incompatible marker, leave the environment in place and choose an unused path.
 
 ```bash
 bash scripts/install.sh local/pc96-next &&
@@ -20,7 +20,9 @@ bash scripts/install.sh local/pc96-next &&
 hiremri fetch --output weights
 ```
 
-Once the locked dependencies are installed, the script marks the target for package rebuilds from this checkout. After editing Python or C++ sources, or correcting a build or qualification failure, use `--rebuild` from a fresh host shell. For the default target, omit `local/pc96-next` in the installer command and activate `.venv/bin/activate` instead.
+After installing the locked dependencies, the script records the physical checkout and target paths, CPython version, uv pin and SHA-256 of the installed wheel lock in `.hiremri-pc96`. A rebuild requires this record to match and checks for CPython 3.11.14 in that environment. The marker records provisioning inputs only. It cannot detect later changes to individual packages.
+
+After editing Python or C++ sources, or correcting a build or qualification failure, use `--rebuild` from a fresh host shell. For the default target, omit `local/pc96-next` in the installer command and activate `.venv/bin/activate` instead.
 
 ```bash
 bash scripts/install.sh --rebuild local/pc96-next &&
@@ -28,7 +30,7 @@ bash scripts/install.sh --rebuild local/pc96-next &&
 hiremri encode --help
 ```
 
-The script stages the working sources, rebuilds the wheel and native extension without cached objects, checks dependencies, loads the kernels and qualifies the active L4. It prints the installed package directory on success. Restart any processes using the old install. Fetch or verify the pinned assets before inference.
+The script stages package sources, data and build files from the working tree, including uncommitted edits. It rebuilds the wheel and native extension without cached objects, checks dependencies, loads the kernels and qualifies the active L4. It prints the installed package directory on success. Restart any processes using the old install. Fetch or verify the pinned assets before inference.
 
 ## Local measurements and encoding
 
@@ -41,14 +43,20 @@ The [quickstart](QUICKSTART.md#use-your-own-volumes-locally) shows how to save b
 | `spatial_sha256` | SHA-256 of the canonical JSON array of four [spatial records](../src/hiremri/volumes.py) in `t1n, t1c, t2w, t2f` order |
 | `source_voxels` | Encoder only, one hash per contrast before normalization |
 | `voxels` | Encoder prediction or receiver readback, one hash per contrast |
+| `offset_policy`, `offset_choice` | Optional encoder declarations of the requested policy and winning representation |
+| `offsets` | When present, 32 signed integers from −112 to 112. Lists in the results and encoder trace must agree with each other and with the declared choice. |
 
 Voxel maps use exactly the four contrast names and SHA-256 over contiguous little-endian FP32 XYZ arrays in C order. Internal CDHW trace hashes have a different layout. Keep the records local. The [scorer](../src/hiremri/evaluation.py) checks the reopened files without weights or inference. A local match checks consistency and provides no authentication. Supply each option and JSON key once.
 
+The scorer takes the rate file identity from the same open handle used to hash and count its bytes. It rejects aliases with any source or restored image across the manifest. Equal voxel values in independent files are valid. The evaluator checks row structure, pairing mode and record declarations before image I/O, then checks each visit's file identities and content before computing its 3D maps. Row diagnostics identify the one-based examination without printing patient keys or paths.
+
+Matched visits must share a factor. The [cohort summary](QUICKSTART.md#measure-repeated-visits) counts requested policies by examination even when both policies chose zero offsets. Standalone scores and absent encoder declarations contribute to `unknown`. The receiver cannot establish the requested policy.
+
 The [normalizer](../src/bimamba_codec/data/normalization.py) computes the 0.995 quantile by linear interpolation over all nonzero absolute FP64 values per contrast and rounds each scale to FP32. The base header preserves those four little-endian bit patterns in `scales_f32le_hex`. Division and restoration multiplication round in FP32.
 
-The [encoder](../src/hiremri/encoder.py) runs [LP10](../src/hiremri/lp10.py) at each supported factor and accepts the sweep only on strict global improvement. The `historical` policy uses the [per-pair adjustments](../src/hiremri/side2_encode.py) when their total group saving exceeds 35 bytes. `complete-size` compares distinct zero-offset and adjusted representations using the same symbols, images and [carrier selection](../src/hiremri/transport.py). The encoder result reports `offset_policy` and the winning `offset_choice` (`zero` or `adjusted`). No receiver option is needed.
+The [encoder](../src/hiremri/encoder.py) runs [LP10](../src/hiremri/lp10.py) at each supported factor and accepts the sweep only on strict global improvement. The `historical` encoder uses the [per-pair adjustments](../src/hiremri/side2_encode.py) only when their total group saving exceeds 35 bytes. The public receiver reads the transmitted offsets without imposing this cutoff. `complete-size` compares the final file lengths of distinct zero-offset and adjusted representations after [carrier selection](../src/hiremri/transport.py) and factor signaling. A tie keeps the historical choice. The encoder reports `offset_policy` and the winning `offset_choice` (`zero` or `adjusted`).
 
-The [receiver](../src/hiremri/decoder.py) checks framing and populations on CPU before using the active L4. For a SIDE2 consumption error, use the reported zero-based pass, absolute channel, chunk or start and bin where available. Native return codes come from the [rANS inverse](../src/hiremri/cpp/rans.cpp). Symbol and image commitments are checked separately before export.
+The [receiver](../src/hiremri/decoder.py) checks framing and populations on CPU before using the active L4. Wrapper and SIDE4 diagnostics identify the failed stage and channel where available. For a SIDE2 consumption error, use the reported zero-based pass, absolute channel, chunk or start and bin where available. Native return codes come from the [rANS inverse](../src/hiremri/cpp/rans.cpp). Symbol and image commitments are checked separately before export.
 
 ## Original CPU components
 

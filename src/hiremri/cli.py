@@ -97,10 +97,10 @@ def parser():
             command.option("--" + role, type=_path, required=True)
     for command in (fetch, enc, dec):
         command.option("--output", type=_path, required=True)
-    for command in (dec, scoring):
-        command.option(
-            "--input", type=_path, required=True, help="Complete PC96 stream"
-        )
+    dec.option("--input", type=_path, required=True, help="Complete PC96 stream")
+    scoring.option(
+        "--input", type=_path, required=True, help="Complete compressed file for rate"
+    )
     enc.option("--factor", type=float, choices=FACTORS, help="Step factor (default 1.0)")
     enc.option(
         "--offset-policy",

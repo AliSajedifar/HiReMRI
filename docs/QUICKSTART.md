@@ -4,7 +4,7 @@
 
 Use an **NVIDIA L4** in Colab. Select **Runtime → Change runtime type → L4 GPU**, then **Run all** in a fresh session. The notebook installs a separate environment, downloads two reusable files without credentials, generates four volumes, runs the actual encoder and receiver as separate processes, verifies the output and displays a slice. Keep the notebook open while it runs. The installer checks for an AVX-512 host because the probability model runs on the CPU. If the assigned machine lacks it, disconnect and request another L4 session. Select **Runtime → Disconnect and delete runtime** when finished.
 
-The Colab demo and the first shell session below use the pinned release. For local result matching, the optional encoder policy and rebuilds, go to [Install this checkout](#install-this-checkout).
+The Colab link opens the original `v0.2.0` notebook. To use the updated launcher, choose **File → Upload notebook** in Colab and select [`examples/HiReMRI_PC96.ipynb`](../examples/HiReMRI_PC96.ipynb) from this checkout. It applies environment changes only to child processes. Both notebooks fetch the codec at `c7a167a9`. The first shell session below also uses the release. For the new scoring and encoder options, [install this checkout](#install-this-checkout).
 
 ## Install on a Linux L4 host
 
@@ -59,7 +59,7 @@ Exact checks cover the stream, four reopened FP32 arrays in XYZ order, dimension
 
 ## Install this checkout
 
-The `v0.2.0` tag and the [notebook](../examples/HiReMRI_PC96.ipynb) demo pinned to `c7a167a9` use the release interface. For the workflow below, open a fresh Bash session at the root of a separate checkout with the [current CLI](../src/hiremri/cli.py). Use the [same Linux L4 stack](#install-on-a-linux-l4-host) and select the intended L4 before starting the process.
+Open a fresh Bash session at the root of a separate checkout with the [current CLI](../src/hiremri/cli.py). Use the [same Linux L4 stack](#install-on-a-linux-l4-host) with GNU `realpath`, `sha256sum` and `cmp`. Select the intended L4 before starting the process. Keep the environment and `TMPDIR` outside `src/`.
 
 ```bash
 bash scripts/install.sh &&
@@ -68,7 +68,7 @@ hiremri fetch --output weights &&
 hiremri encode --help
 ```
 
-Check that the help lists `--offset-policy`. If `.venv` already exists or setup stops, see [Retry or rebuild](DEVELOPER_GUIDE.md#retry-or-rebuild). Continue only after a successful install and asset check.
+Check that the help lists `--offset-policy`. If `.venv` already exists or its provisioning record no longer matches, see [Retry or rebuild](DEVELOPER_GUIDE.md#retry-or-rebuild) for a fresh target. Continue only after a successful install and asset check.
 
 ## Use your own volumes locally
 
@@ -97,7 +97,9 @@ This example uses the synthetic quartet. For local inputs, skip the generator an
 )
 ```
 
-The first score reports `"pairing": "standalone"` with `"factor": null`. The second requires both records and reports `"pairing": "matched"` with their common factor only after checking the complete stream, spatial records and four source and reconstructed voxel arrays. A match establishes local consistency only. Scoring never decodes the stream. Source and restored files must be physically distinct, including across contrasts and links.
+Supply the complete compressed file to `--input`. Scoring counts and hashes a nonempty regular file of any extension without decoding it. Keep the rate file, four sources and four restored images physically distinct. Hard links and symbolic links to the same file count as one file.
+
+The first score reports `"pairing": "standalone"` with `factor`, `offset_policy` and `offset_choice` set to `null`. The second reports `"pairing": "matched"` and the common factor after checking both records against the stream, spatial records and four source and reconstructed voxel arrays. It reports the requested `offset_policy` and winning `offset_choice` separately as declared by the encoder. Missing optional declarations remain `null`. A match establishes local consistency only.
 
 For the optional comparison, add `--offset-policy complete-size` to the encode command before starting a fresh run. The [encoder](../src/hiremri/encoder.py) compares distinct SIDE2 representations after framing, raw or wrapped selection and factor signaling. A tie keeps the `historical` default choice. The complete file can change. Decoding uses the same public v1 interface. Use the default for the released unity reference.
 
@@ -141,6 +143,7 @@ paths = {r: data / "source" / f"phantom-v1-{r}.nii.gz" for r in ("t1n", "t1c", "
 files = dict(**paths, input=data / "exam.hrm", restored=data / "restored")
 standalone = score(**files)
 matched = score(**files, encoder_record=data / "encoder.json", receiver_record=data / "receiver.json")
+print(matched["offset_policy"], matched["offset_choice"])
 ```
 
 ## Measure repeated visits
@@ -174,11 +177,14 @@ from pathlib import Path
 from hiremri import evaluate
 
 summary = evaluate(manifest=Path("local/visits.json"))
+print(summary["offset_policy_state"], summary["offset_policy_counts"])
 ```
 
 For a standalone cohort, omit both record fields in every row. The [standalone sample](../examples/visits.json) also works with `hiremri evaluate --manifest examples/visits.json` after the `demo/` round trip.
 
-Use one row per distinct examination. Repeat the same case-sensitive `patient` key for visits from one person, without leading or trailing whitespace. Keep manifests private. The evaluator rejects repeated source quartets, reused physical output quartets and duplicate stream content. Use a separate manifest per rate and one factor per matched cohort. The aggregate omits patient keys and fingerprints. Use matching files from the same encoding. The scorer measures distortion and file sizes independently of stream decoding.
+Use one row per distinct examination. Repeat the same case-sensitive `patient` key for visits from one person, without leading or trailing whitespace. Keep manifests private. The evaluator checks the manifest and record pairs before loading volumes. It rejects repeated source quartets, reused physical output quartets, duplicate stream content and any rate file shared with an image, even across rows.
+
+Use a separate manifest per rate and one factor per matched cohort. Policies can differ at that factor. `offset_policy_counts` counts examinations by declared policy, including `unknown` for missing declarations. `offset_policy_state` is `single` when all declare one policy, `mixed` when both policies occur, and `unknown` otherwise. The aggregate omits patient keys and fingerprints.
 
 Rate is 8 × complete file bytes / 35,712,000 original scalars per examination. Batch rate uses total bytes divided by the combined scalar count after converting bytes to bits. The evaluator divides original and restored intensities in FP32 by the corresponding original scale. MSE and SSIM use FP64. Full covers the unpadded native volume. Support selects centers where any original contrast is nonzero. The 3D SSIM map uses a separable 11³ Gaussian window (σ = 1.5), mirror boundaries and constants 0.0001 and 0.0009. Within each patient, average contrast and visit MSE before converting to PSNR with peak one. Average patient dB and SSIM values with equal weight. Zero MSE gives infinite PSNR, reported as JSON null with a flag or count.
 

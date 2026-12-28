@@ -46,7 +46,11 @@ def score(
     encoder_record: Path | dict | None = None,
     receiver_record: Path | dict | None = None,
 ) -> dict:
-    """Score reopened files, optionally matching both result dictionaries or paths."""
+    """Measure a separate rate file and reopened volumes.
+
+    Supply both result dictionaries or JSON paths to verify local consistency
+    and report the encoder's declared offset policy and winning choice.
+    """
     from .evaluation import score as measure
 
     return measure(
@@ -59,7 +63,7 @@ def score(
 
 
 def evaluate(*, manifest: Path) -> dict:
-    """Aggregate a local JSON manifest, with paths relative to that file."""
+    """Aggregate manifest-relative visits and count declared policies by exam."""
     from .evaluation import evaluate as measure_cohort
 
     return measure_cohort(manifest)
