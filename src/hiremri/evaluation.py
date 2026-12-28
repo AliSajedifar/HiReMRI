@@ -88,18 +88,17 @@ class _FileUses:
             where = f" in examination {row}" if row != index else ""
             raise PC96Error(f"{name} shares a file with {label}{where}")
 
-    def images(self, paths, restored, index):
-        inputs = identify_quartet(paths, "source")
-        for key, (role, _) in inputs.items():
-            self.claim(key, "source", index, role)
-        outputs = identify_quartet(
-            [restored / (r + ".nii.gz") for r in ROLES], "restored"
-        )
-        for key, (role, _) in outputs.items():
-            self.claim(key, "restored", index, role)
-        first = self.outputs.setdefault(frozenset(outputs), index)
-        need(first == index, f"Repeated physical output quartet from examination {first}")
-        return inputs, outputs
+    def quartet(self, paths, kind, index):
+        files = identify_quartet(paths, kind)
+        for key, (role, _) in files.items():
+            self.claim(key, kind, index, role)
+        if kind == "restored":
+            first = self.outputs.setdefault(frozenset(files), index)
+            need(
+                first == index,
+                f"Repeated physical output quartet from examination {first}",
+            )
+        return files
 
 
 class _Cohort:
@@ -152,8 +151,12 @@ def score(paths, restored, stream, *, encoder_record=None, receiver_record=None)
 
 
 def _measure(paths, restored, stream, pair, cohort, *, index=1, person=None):
-    inputs, outputs = cohort.files.images(paths, Path(restored), index)
+    inputs = cohort.files.quartet(paths, "source", index)
     cohort.source(inputs, person, index)
+    restored = Path(restored)
+    outputs = cohort.files.quartet(
+        [restored / (r + ".nii.gz") for r in ROLES], "restored", index
+    )
     size, checksum = stream_identity(
         Path(stream), on_open=lambda key: cohort.files.claim(key, "stream", index)
     )
