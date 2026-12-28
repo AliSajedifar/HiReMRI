@@ -11,20 +11,42 @@ from . import __version__, decode, encode, evaluate, score
 from .common import FACTORS, OFFSET_POLICIES, ROLES, PC96Error
 
 
+def _path(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("Expected a nonempty path")
+    return Path(value)
+
+
 class _Once(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if hasattr(namespace, self.dest):
-            parser.exit(2, f"{parser.prog}: supply {option_string} only once\n")
+            parser.exit(2, f"{parser.prog}: supply {self.option_strings[0]} only once\n")
         setattr(namespace, self.dest, values)
 
 
 class _Parser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, allow_abbrev=False, **kwargs)
+        super().__init__(*args, allow_abbrev=False, exit_on_error=False, **kwargs)
+        self.hints = {}
 
     def option(self, name, **kwargs):
         # Omitted values take their defaults from the corresponding Python API.
-        self.add_argument(name, action=_Once, default=argparse.SUPPRESS, **kwargs)
+        option = self.add_argument(name, action=_Once, default=argparse.SUPPRESS, **kwargs)
+        if option.choices:
+            choices = ", ".join(map(str, option.choices))
+            self.hints[name] = f"{name} requires one of {choices}"
+        elif option.type is _path:
+            self.hints[name] = f"{name} requires a nonempty path"
+
+    def parse_known_args(self, args=None, namespace=None):
+        try:
+            return super().parse_known_args(args, namespace)
+        except argparse.ArgumentError as error:
+            # Use only the registered name and static choices, never the supplied value.
+            hint = self.hints.get(
+                error.argument_name, "Check the command and options above"
+            )
+            super().error(hint)
 
     def error(self, message):
         # argparse can include arbitrary input, including a private path, in errors.
@@ -49,27 +71,35 @@ def parser():
     scoring = actions.add_parser(
         "score",
         help="Compare original and reopened output, charge all file bytes",
-        description="Score standalone or match both local JSON results to the files.",
+        description=(
+            "Use a rate file separate from all eight images. Match both local "
+            "results to include the encoder's declared offset policy and choice."
+        ),
     )
     batch = actions.add_parser(
-        "evaluate", help="Aggregate local examinations by patient"
+        "evaluate",
+        help="Aggregate local examinations by patient",
+        description=(
+            "Aggregate standalone visits or matched visits at one factor. "
+            "Report policy counts by examination."
+        ),
     )
     batch.option(
         "--manifest",
-        type=Path,
+        type=_path,
         required=True,
         help="Local examinations JSON. Include both record paths per row for matching",
     )
     for command in (enc, dec):
-        command.option("--assets", type=Path, required=True)
+        command.option("--assets", type=_path, required=True)
     for command in (enc, scoring):
         for role in ROLES:
-            command.option("--" + role, type=Path, required=True)
+            command.option("--" + role, type=_path, required=True)
     for command in (fetch, enc, dec):
-        command.option("--output", type=Path, required=True)
+        command.option("--output", type=_path, required=True)
     for command in (dec, scoring):
         command.option(
-            "--input", type=Path, required=True, help="Complete PC96 stream"
+            "--input", type=_path, required=True, help="Complete PC96 stream"
         )
     enc.option("--factor", type=float, choices=FACTORS, help="Step factor (default 1.0)")
     enc.option(
@@ -78,13 +108,13 @@ def parser():
         help="Keep the historical threshold (default) or compare complete file sizes",
     )
     scoring.option(
-        "--restored", type=Path, required=True, help="Separate decoded directory"
+        "--restored", type=_path, required=True, help="Separate decoded directory"
     )
     scoring.option(
-        "--encoder-record", type=Path, help="Encode JSON, requires --receiver-record"
+        "--encoder-record", type=_path, help="Encode JSON, requires --receiver-record"
     )
     scoring.option(
-        "--receiver-record", type=Path, help="Decode JSON, requires --encoder-record"
+        "--receiver-record", type=_path, help="Decode JSON, requires --encoder-record"
     )
     return cli
 
@@ -100,6 +130,8 @@ def run(action, **args):
         return fetch(**args)
     if action == "evaluate":
         return evaluate(**args)
+    if ("encoder_record" in args) != ("receiver_record" in args):
+        raise PC96Error("Supply both --encoder-record and --receiver-record, or neither")
     return score(**args)
 
 
@@ -120,7 +152,11 @@ def _diagnostic(error, action):
 
 
 def main():
-    args = parser().parse_args()
+    cli = parser()
+    try:
+        args = cli.parse_args()
+    except argparse.ArgumentError:
+        cli.error("Unexpected arguments")
     try:
         result = run(**vars(args))
         print(json.dumps(result, indent=2, allow_nan=False))
