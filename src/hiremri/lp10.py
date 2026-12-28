@@ -27,18 +27,18 @@ def _information(q, means, rows, bins, frequencies):
 class _Local:
     """Gather 9-cubes and reconstruct each affected 10-cube in the original order."""
 
-    def __init__(self, model, z, source, first, mask):
+    def __init__(self, model, z, source, first, mask, device):
         self.model = model
-        self.z = torch.as_tensor(z, device="cuda").contiguous()
-        self.source = torch.as_tensor(source, device="cuda")
-        self.first = torch.as_tensor(first, device="cuda")
-        self.mask = torch.as_tensor(mask, device="cuda")
-        self.shape = torch.tensor(self.z.shape[-3:], device="cuda")
-        self.extent = torch.tensor(source.shape[-3:], device="cuda")
-        self.crop = torch.tensor([2, 8, 8], device="cuda")
+        self.z = torch.as_tensor(z, device=device).contiguous()
+        self.source = torch.as_tensor(source, device=device)
+        self.first = torch.as_tensor(first, device=device)
+        self.mask = torch.as_tensor(mask, device=device)
+        self.shape = torch.tensor(self.z.shape[-3:], device=device)
+        self.extent = torch.tensor(source.shape[-3:], device=device)
+        self.crop = torch.tensor([2, 8, 8], device=device)
         self.offsets = {
             n: torch.cartesian_prod(
-                *[torch.arange(-4 if n == 10 else -(n // 2), n // 2 + 1, device="cuda")]
+                *[torch.arange(-4 if n == 10 else -(n // 2), n // 2 + 1, device=device)]
                 * 3
             )
             for n in (7, 9, 10)
@@ -98,8 +98,8 @@ class _Local:
             & np.isfinite(values)
             & np.isfinite(bits)
         )
-        gpu = torch.as_tensor(coords, dtype=torch.long, device="cuda")
-        vals = torch.as_tensor(values, device="cuda")
+        gpu = torch.as_tensor(coords, dtype=torch.long, device=self.z.device)
+        vals = torch.as_tensor(values, device=self.z.device)
         # A color has disjoint output footprints. Keep the 64-site batch shape
         # and the true tail, and commit all winners before the next color.
         scores = (
@@ -119,13 +119,13 @@ class _Local:
         winner = change.argmin(axis=1)
         winner = np.where(change[index, winner] < 0, winner, 0)
         self.z[0, channel, gpu[:, 0], gpu[:, 1], gpu[:, 2]] = torch.as_tensor(
-            values[index, winner], device="cuda"
+            values[index, winner], device=self.z.device
         )
         return candidates[index, winner].astype(np.int32)
 
 
 @torch.inference_mode()
-def refine(q, target, decisions, freq, profile, decoder, source, first, mask):
+def refine(q, target, decisions, freq, profile, decoder, source, first, mask, *, device):
     """Perform exactly one lexicographic channel/color sweep and global re-evaluation."""
     m, j, b = decisions
     coords = np.stack(np.nonzero(target), axis=1).astype(np.int64)
@@ -135,7 +135,7 @@ def refine(q, target, decisions, freq, profile, decoder, source, first, mask):
     initial = q[8:, target].copy()
 
     def evaluate():
-        image = final_correction(first, q, profile, decoder, mask)
+        image = final_correction(first, q, profile, decoder, mask, device)
         sse = float(
             np.square(image.astype(np.float64) - source.astype(np.float64)).sum(
                 dtype=np.float64
@@ -146,7 +146,7 @@ def refine(q, target, decisions, freq, profile, decoder, source, first, mask):
         return sse + ETA * bits, image, sse, bits
 
     before, base, sse0, bits0 = evaluate()
-    local = _Local(decoder, profile.decode(q[None]), source, first, mask)
+    local = _Local(decoder, profile.decode(q[None]), source, first, mask, device)
     for rel in range(8):
         for selected in colors:
             if not len(selected):

@@ -4,7 +4,7 @@ import hashlib
 
 import numpy as np
 
-from .common import digest, need
+from .common import PC96Error, digest, need
 from .context import decisions
 from .lp10 import refine
 from .profiles import center
@@ -20,7 +20,10 @@ def encode_bins(values, rows, bins, tables):
             flags |= 2 << (2 * b)
             continue
         x = values[select]
-        payload, tails = tables[b].encode(x, rows[select])
+        try:
+            payload, tails = tables[b].encode(x, rows[select])
+        except PC96Error as error:
+            raise PC96Error(f"bin {b}: {error}") from error
         if 4 * len(x) < len(payload) + len(tails):
             flags |= 1 << (2 * b)
             payload, tails = x.astype("<i4").tobytes(), b""
@@ -32,7 +35,12 @@ def encode_pair(c, p, values, rows, bins, book):
     parts = []
     for a in range(0, len(values), CHUNK):
         sl = slice(a, a + CHUNK)
-        flags, body = encode_bins(values[sl], rows[sl], bins[sl], book.fractional)
+        try:
+            flags, body = encode_bins(values[sl], rows[sl], bins[sl], book.fractional)
+        except PC96Error as error:
+            raise PC96Error(
+                f"SIDE2 encoding failed at pass {p}, channel {c}, start {a}, {error}"
+            ) from error
         parts.extend(
             (
                 GROUP.pack(c, p, flags, len(values[sl]), hashlib.sha256(body).digest()),
@@ -68,7 +76,9 @@ def best_offset(values, rows, bins, costs):
     return min(range(-112, 113), key=score)
 
 
-def encode_symbols(ctx, q, head, book, profile, decoder, source, first, mask, trace):
+def encode_symbols(
+    ctx, q, head, book, profile, decoder, source, first, mask, trace, *, device
+):
     initial = []
     log = Decisions()
     trace["q0"] = digest(q)
@@ -79,7 +89,16 @@ def encode_symbols(ctx, q, head, book, profile, decoder, source, first, mask, tr
         ctx.commit(p, q)
     need(np.array_equal(ctx.q, q), "Unexpected initial SIDE2 values")
     out, info = refine(
-        q, ctx.targets(3), initial[3], book.freq, profile, decoder, source, first, mask
+        q,
+        ctx.targets(3),
+        initial[3],
+        book.freq,
+        profile,
+        decoder,
+        source,
+        first,
+        mask,
+        device=device,
     )
     trace["q2"] = digest(q)
     trace["LP10"] = info

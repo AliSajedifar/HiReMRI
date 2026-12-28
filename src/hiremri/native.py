@@ -224,10 +224,13 @@ class Tables:
             2,
             r.ctypes.data,
         )
+        need(rc == 0, f"rANS inverse failed (return code {rc})")
         need(
-            rc == 0 and tuple(r[:4]) == (len(payload), len(tails), 1 << 23, len(ids)),
-            f"rANS inverse failed or bytes unconsumed ({rc})",
+            tuple(r[:2]) == (len(payload), len(tails)),
+            "Unconsumed rANS payload or tails",
         )
+        need(r[2] == 1 << 23, "Invalid final rANS state")
+        need(r[3] == len(ids), "Incomplete rANS symbol consumption")
         return out.reshape(np.shape(rows))
 
 

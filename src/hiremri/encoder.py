@@ -29,8 +29,8 @@ def _symbols(tensor, center):
     return residual.int().numpy()
 
 
-def _parent(graph, padded, trace):
-    y = graph.parent.g_a(torch.from_numpy(padded)[None].cuda())
+def _parent(graph, padded, trace, device):
+    y = graph.parent.g_a(torch.from_numpy(padded)[None].to(device))
     z = graph.parent.h_a(y)
     need(
         list(y.shape) == NATIVE_SHAPES["y"] and list(z.shape) == NATIVE_SHAPES["z"],
@@ -46,7 +46,7 @@ def _parent(graph, padded, trace):
     yp, yt = graph.y_tables.encode(qy, rows)
     streams = {"z.rans": zp, "z.tail": zt, "y.rans": yp, "y.tail": yt}
     del y, z
-    b0 = models.synthesize_base(graph, streams, trace)
+    b0 = models.synthesize_base(graph, streams, trace, device)
     need(
         trace["y"] == digest(qy) and trace["y_rows"] == digest(rows),
         "Native y round trip",
@@ -71,9 +71,9 @@ def encode_exam(paths, folder, output, factor):
     need(type(factor) in (float, int) and factor in FACTORS, "Unsupported PC96 factor")
     need(not output.exists() and not output.is_symlink(), "Choose a new bitstream path")
     source, mask, scales, records, source_voxels = prepare(paths)
-    models.configure()
-    torch.cuda.reset_peak_memory_stats()
-    graph = models.load_models(folder, analysis=True)
+    device = models.configure()
+    torch.cuda.reset_peak_memory_stats(device)
+    graph = models.load_models(folder, analysis=True, device=device)
     profile4, profile = quantizers(graph.parts, factor)
     trace = {
         "support": digest(mask),
@@ -81,10 +81,13 @@ def encode_exam(paths, folder, output, factor):
         "scales": scales.tolist(),
     }
     padded = pad(source)
-    native, b0 = _parent(graph, padded, trace)
+    native, b0 = _parent(graph, padded, trace, device)
     del graph.parent
     torch.cuda.empty_cache()
-    residual = torch.from_numpy(padded)[None].cuda() - torch.from_numpy(b0)[None].cuda()
+    residual = (
+        torch.from_numpy(padded)[None].to(device)
+        - torch.from_numpy(b0)[None].to(device)
+    )
     y4 = graph.side4.encode_residual(residual).cpu().numpy()
     del residual
     q4 = profile4.hard(y4)[0]
@@ -94,7 +97,7 @@ def encode_exam(paths, folder, output, factor):
     trace.update(q4=digest(q4), required4=digest(req))
     frames = encode_frames(q4, req, graph.book)
     mask_frame = mask_encode(mask)
-    first = models.first_correction(b0, q4, profile4, graph.side4.decoder, mask)
+    first = models.first_correction(b0, q4, profile4, graph.side4.decoder, mask, device)
     trace["B1"] = digest(first)
     del b0, graph.side4
     torch.cuda.empty_cache()
@@ -102,7 +105,7 @@ def encode_exam(paths, folder, output, factor):
     residual = np.subtract(padded, pad(first), dtype=np.float32)
     del padded
     y2 = (
-        graph.side2.encode_residual(torch.from_numpy(residual)[None].cuda())
+        graph.side2.encode_residual(torch.from_numpy(residual)[None].to(device))
         .cpu()
         .numpy()
     )
@@ -125,6 +128,7 @@ def encode_exam(paths, folder, output, factor):
         first,
         mask,
         trace,
+        device=device,
     )
     restored = models.restore(image, scales)
     trace.update(normalized=digest(image), restored=digest(restored))
@@ -154,5 +158,5 @@ def encode_exam(paths, folder, output, factor):
         **receipt(checked.report, records, hashes, source_voxels=source_voxels),
         "trace": trace,
         "seconds": time.perf_counter() - start,
-        "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
+        "peak_cuda_bytes": torch.cuda.max_memory_allocated(device),
     }
